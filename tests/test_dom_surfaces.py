@@ -9,7 +9,11 @@ def test_ui_surfaces_use_sandboxed_html_entries_without_dom_access(tmp_path, mon
     contributions = asyncio.run(AstraMusic().get_ui_contributions())
     urls = {item.id: item.url for item in contributions}
     assert urls["music"] == "index.html?v=7"
-    assert urls["music-visualizer"] == "visualizer.html?v=3"
+    effect = next(item for item in contributions if item.id == "music-visualizer")
+    assert effect.url == "visualizer.html?v=4"
+    assert effect.slot == "background.front"
+    assert effect.transparent and not effect.pointer_events
+    assert "audio" not in effect.props
     assert "music-queue-overlay" not in urls
     ui = Path(__file__).resolve().parents[1] / "ui"
     for name in ("index.html", "visualizer.html", "page-bridge.js", "queue.js", "queue-window.html"):

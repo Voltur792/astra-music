@@ -121,7 +121,7 @@ def test_the_tab_and_the_visualizer_are_both_contributed():
         # Astra fills an opaque background behind a non-transparent iframe.
         assert by_id["music"].transparent is True
         assert by_id["music-visualizer"].transparent is True
-        assert by_id["music-visualizer"].slot == "background.behind"
+        assert by_id["music-visualizer"].slot == "background.front"
         assert by_id["music-visualizer"].pointer_events is False
         assert not by_id["music-visualizer"].props.get("audio")
 

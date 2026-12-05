@@ -871,7 +871,7 @@ def _data_dir() -> Path:
     "index.html?v=7",
     icon_svg=TAB_ICON_SVG,
 )
-@ui_effect("visualizer.html?v=3", id="music-visualizer", audio=True)
+@ui_effect("visualizer.html?v=4", id="music-visualizer")
 class AstraMusic(MusicExtensions, Plugin):
     """Astra plugin: music-controller."""
 
@@ -3266,12 +3266,10 @@ class AstraMusic(MusicExtensions, Plugin):
             if contribution.id == "music":
                 contribution.transparent = True
             elif contribution.id == "music-visualizer":
-                # Keep the effect in the wallpaper slot; the iframe raises it
-                # above Astra's wallpaper while page content stays on top.
-                contribution.slot = "background.behind"
+                # Astra may cover its rear plugin layer with opaque wallpaper.
+                contribution.slot = "background.front"
                 contribution.transparent = True
                 contribution.pointer_events = False
-                contribution.props = {}
         log.info("Registered UI contributions: %s", ", ".join(
             f"{item.id}@{item.slot}:{item.url}" for item in contributions
         ))

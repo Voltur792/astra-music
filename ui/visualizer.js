@@ -5,10 +5,12 @@ let playing = false;
 let pending = false;
 let frameId;
 function parse(value) {
-  for (let i = 0; i < 3 && typeof value === "string"; i++) {
-    try { value = JSON.parse(value); } catch (_) { return {}; }
+  for (let i = 0; i < 6; i++) {
+    if (typeof value === "string") value = JSON.parse(value);
+    else if (typeof value?.result_json === "string") value = value.result_json;
+    else break;
   }
-  return value || {};
+  return value;
 }
 function enabled() { return settings.background && settings.mode !== "off" && (settings.mode === "all" || playing); }
 async function sync() {
@@ -16,6 +18,7 @@ async function sync() {
   pending = true;
   try {
     const state = parse(await window.astra.callBackend("music_visualizer_state", {}));
+    if (!state?.settings) throw new Error("Missing visualizer state");
     const previousMode = settings.mode;
     settings = { ...settings, ...state.settings };
     playing = Boolean(state.playing);
