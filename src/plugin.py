@@ -868,10 +868,10 @@ def _data_dir() -> Path:
 @ui_page(
     "music",
     "Музыка",
-    "host-page-v6.js",
+    "index.html?v=7",
     icon_svg=TAB_ICON_SVG,
 )
-@ui_effect("host-visualizer.js", id="music-visualizer", audio=True)
+@ui_effect("visualizer.html?v=3", id="music-visualizer", audio=True)
 class AstraMusic(MusicExtensions, Plugin):
     """Astra plugin: music-controller."""
 
@@ -3262,7 +3262,6 @@ class AstraMusic(MusicExtensions, Plugin):
         ]))
         player.props = {} if self._audio_host.enabled else {"audio": "true"}
         contributions.append(player)
-        contributions.append(self.ui_effect("queue-controller-v2.js", id="music-queue-overlay"))
         for contribution in contributions:
             if contribution.id == "music":
                 contribution.transparent = True

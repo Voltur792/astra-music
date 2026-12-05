@@ -16,29 +16,15 @@
     return result;
   };
   if (!popup) {
-    const openInAstra = () => {
-      if (parent === window) return Promise.resolve(false);
-      return new Promise(resolve => {
-        const id = crypto.randomUUID();
-        const reply = event => {
-          if (event.source !== parent || event.data?.type !== "astra-music:queue-ack" || event.data.id !== id) return;
-          clearTimeout(timer); window.removeEventListener("message", reply); resolve(true);
-        };
-        const timer = setTimeout(() => { window.removeEventListener("message", reply); resolve(false); }, 700);
-        window.addEventListener("message", reply);
-        parent.postMessage({type: "astra-music:queue-toggle", id}, "*");
-      });
-    };
     let opening = false;
     toggle.addEventListener("click", async () => {
       if (opening) return;
       opening = true; toggle.disabled = true;
       try {
-        if (await openInAstra()) return;
         const rect = document.querySelector(".player").getBoundingClientRect();
         const anchor = window.pywebview?.api?.queue_anchor
           ? await window.pywebview.api.queue_anchor()
-          : {x: window.screenX + rect.left, y: window.screenY + Math.max(0, window.outerHeight - window.innerHeight) + rect.top, height: rect.height};
+          : {x: window.screenX + rect.left, y: window.screenY + Math.max(0, window.outerHeight - window.innerHeight) + rect.top, height: rect.height, on_top: true};
         await call("music_queue_window", anchor);
       } catch (error) {
         const notice = $("notice");
