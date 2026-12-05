@@ -1,7 +1,7 @@
 [plugin]
 id = "music-controller"
 name = "Music Controller"
-version = "2.5.1"
+version = "2.5.2"
 description = "Search Yandex Music, VK and Spotify; play tracks and playlists inside Astra with voice controls."
 call_timeout_secs = 600
 author = "Voltur"
@@ -19,6 +19,7 @@ tools = true
 actions = true
 ui_contributions = true
 event_handlers = true
+client = true
 
 # Outbound host calls are default-deny. State events duck music while Astra
 # speaks; the opt-in presenter uses Astra's chat for its spoken links.
