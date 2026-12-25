@@ -1,6 +1,7 @@
 import asyncio
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from astra_plugin_sdk.testing import Harness
@@ -118,6 +119,47 @@ def plugin(tmp_path, monkeypatch):
     value = AstraMusic()
     monkeypatch.setattr(value._spotify, "_cache_cover", lambda url: None)
     return value
+
+
+def test_spotify_open_track_accepts_cover_in_tool_and_opens_from_ui(plugin, monkeypatch):
+    opened = []
+    monkeypatch.setattr("src.plugin.open_in_browser", lambda url: opened.append(url) or True)
+    cover = "https://i.scdn.co/image/abc"
+    with Harness(plugin) as harness:
+        result = harness.call_tool("open_track", service="spotify", track_id="Song1", cover_url=cover)
+        assert result.success, result.error
+        assert result.json["opened_via"] == "browser"
+        assert result.json["track"]["cover_url"] == cover
+        assert result.json["playing"] is False
+
+        result = harness.ui_call("music_open_track", service="spotify", track_id="Song2").json
+        assert result["opened_via"] == "browser" and result["playing"] is False
+        invalid = harness.ui_call("music_open_track", service="spotify", track_id="../album/Other")
+        assert not invalid.success and "Spotify" in invalid.error
+    assert opened == ["https://open.spotify.com/track/Song1", "https://open.spotify.com/track/Song2"]
+
+
+@pytest.mark.parametrize(("track_id", "status", "title", "playing"), [
+    ("Song1", "playing", "Song (radio edit)", True),
+    ("OtherSong", "playing", "Song Name", False),
+    ("spotify-web", "playing", "Song\u00a0Name", True),
+    ("Song1", "attempting", "Song Name", False),
+])
+def test_spotify_start_checks_playback_and_track_identity(plugin, monkeypatch, caplog, track_id, status, title, playing):
+    player = plugin._spotify
+    player.active = True
+    player.state = {"status": status, "track_id": track_id, "title": title}
+    monkeypatch.setattr(player, "_wait_session", lambda: None)
+    clock = iter((0, 20))
+    monkeypatch.setattr("src.spotify_browser.time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(player, "request", lambda *a, **k: {"expected_title": "Song Name"})
+
+    result = player.start("https://open.spotify.com/track/Song1")
+
+    assert result["playing"] is playing and result["success"] is playing
+    if not playing:
+        assert "Spotify playback unconfirmed" in caplog.text
+        assert title not in caplog.text and track_id not in caplog.text
 
 
 def test_spotify_bands_are_scoped_to_current_music_session(plugin):

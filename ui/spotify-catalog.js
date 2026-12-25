@@ -11,7 +11,11 @@ function spotifyCatalog(request = {}) {
     const button = main.querySelector('[data-testid="play-button"]') || [...main.querySelectorAll('button')].find(b=>/^(play|воспроизвести|слушать)(\s|$)/i.test(b.getAttribute('aria-label') || ''));
     if (!button || button.disabled) return {pending:true};
     const r = button.getBoundingClientRect();
-    return r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2,done:/pause|пауза|приостановить/i.test(button.getAttribute('aria-label') || ''),expected_title:location.pathname.startsWith('/track/') ? text(main.querySelector('h1')) : ''} : {pending:true};
+    if (!r.width || !r.height) return {pending:true};
+    const trackId = location.pathname.match(/^\/(?:intl-[a-zA-Z-]+\/)?track\/([a-zA-Z0-9]+)\/?$/)?.[1] || '';
+    return {x:r.left+r.width/2, y:r.top+r.height/2,
+      done:/pause|пауза|приостановить/i.test(button.getAttribute('aria-label') || ''),
+      expected_track_id:trackId, expected_title:trackId ? text(main.querySelector('h1')) : ''};
   }
   if (request.kind === 'playlists') {
     const library = document.querySelector('[data-testid="YourLibrary"],[data-testid="your-library"],[aria-label="Моя медиатека"],[aria-label="Your Library"]');

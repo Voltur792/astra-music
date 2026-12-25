@@ -2,17 +2,22 @@
 import hashlib
 import base64
 import json
+import logging
 import math
 import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 import re
 import httpx
 
 from .playback_host import find_edge_browser
+
+
+log = logging.getLogger("astra-music.spotify")
 
 
 class SpotifyError(RuntimeError):
@@ -325,12 +330,32 @@ class SpotifyBrowser:
                 self.plugin._playback_state.update(service="spotify", source="browser", url="")
                 self.active = True
         started = self.request("start", url=target, _timeout=25)
-        expected = started.get("expected_title", "")
+        track_path = re.fullmatch(r"/track/([a-zA-Z0-9]+)/?", urlsplit(target).path)
+        expected_id = (started.get("expected_track_id") or track_path[1]) if track_path else ""
+        expected_title = unicodedata.normalize("NFC", " ".join(started.get("expected_title", "").split()))
         deadline = time.monotonic() + 20
-        while (self.state.get("status") != "playing" or expected and self.state.get("title") != expected) and time.monotonic() < deadline:
+        while True:
+            state = self.state
+            status = state.get("status", "ready")
+            track_id = state.get("track_id", "")
+            has_track_id = bool(re.fullmatch(r"[a-zA-Z0-9]+", track_id))
+            track_matches = not expected_id
+            if expected_id:
+                if has_track_id:
+                    track_matches = track_id == expected_id
+                elif expected_title:
+                    title = unicodedata.normalize("NFC", " ".join(state.get("title", "").split()))
+                    track_matches = title == expected_title
+            if status == "playing" and track_matches:
+                return {"success": True, "service": "spotify", "playing": True, "status": status,
+                        "message": "Spotify воспроизводит музыку."}
+            if time.monotonic() >= deadline:
+                break
             time.sleep(.2)
-        playing = self.state.get("status") == "playing" and (not expected or self.state.get("title") == expected)
-        return {"success": True, "service": "spotify", "playing": playing, "status": self.state.get("status"), "message": "Spotify воспроизводит музыку." if playing else "Spotify не подтвердил воспроизведение. Проверьте доступность песни и ограничения тарифа."}
+        log.warning("Spotify playback unconfirmed after 20s: status=%s, hidden=%s, track_id_available=%s, track_matches=%s",
+                    status, self.hidden, has_track_id, track_matches)
+        return {"success": False, "service": "spotify", "playing": False, "status": status,
+                "message": "Spotify не подтвердил воспроизведение. Попробуйте запустить трек в окне Spotify."}
 
     def playlist(self, playlist_id="", playlist_name=""):
         if not playlist_id:

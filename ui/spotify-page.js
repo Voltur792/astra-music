@@ -9,19 +9,24 @@ function spotifyPage(request = {}) {
   const volume = find('volume-bar')?.querySelector('[role="slider"],input[type="range"]');
   const number = (element, attr) => Number(element?.getAttribute(attr) ?? 0);
   const metadata = navigator.mediaSession?.metadata;
-  const link = find('context-item-link') || footer?.querySelector('a[href*="/track/"]');
-  const title = metadata?.title || text(link);
-  const track = link?.getAttribute('href')?.match(/\/track\/([a-zA-Z0-9]+)/)?.[1] || "";
+  const contextLink = find('context-item-link');
+  const footerLink = footer?.querySelector('a[href*="/track/"]');
+  const title = metadata?.title || text(contextLink || footerLink);
+  const trackId = element => element?.getAttribute('href')?.match(/\/track\/([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
+  const track = trackId(contextLink) || trackId(footerLink) || "";
   // Spotify's Canvas videos are unrelated to the song. The player range uses
   // milliseconds; hidden native inputs snap .value to step, so read the React
   // value attribute for the precise position.
   const position = progress?.tagName === 'INPUT' ? number(progress, 'value') / 1000 : number(progress, 'aria-valuenow');
   const duration = progress?.tagName === 'INPUT' ? Number(progress.max) / 1000 : number(progress, 'aria-valuemax');
-  const playing = /pause|пауза/i.test(find('control-button-playpause')?.getAttribute('aria-label') || '');
+  const playPause = find('control-button-playpause');
+  const playLabel = playPause?.getAttribute('aria-label') || '';
+  const playing = /pause|пауза|приостановить/i.test(playLabel)
+    || (!/^(play|воспроизвести|слушать)(\s|$)/i.test(playLabel) && navigator.mediaSession?.playbackState === 'playing');
   const loggedIn = Boolean(find('user-widget-link') || find('user-widget') || find('user-widget-button') || document.querySelector('button[aria-label="Профиль"],button[aria-label="Profile"]')) && !find('login-button');
   const controls = {
     'queue-open': find('control-button-queue'),
-    play: find('control-button-playpause'), pause: find('control-button-playpause'),
+    play: playPause, pause: playPause,
     next: find('control-button-skip-forward'), previous: find('control-button-skip-back'),
     seek: find('playback-progressbar')?.querySelector('[data-testid="progress-bar"]'),
     volume: find('volume-bar')?.querySelector('[data-testid="progress-bar"]')

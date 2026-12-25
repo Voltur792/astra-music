@@ -198,16 +198,17 @@ async function main() {
       } catch(_) {await stopCapture().catch(()=>{});throw new Error('Не удалось передать звук Spotify в Discord с отключением локального звучания.');}
       finally {meterSuspended=false; lastMeterAttempt=0;}
     };
-    let lastTitle = '', lastPosition = 0, confirmedPlaying = false;
+    let lastTrackId = '', lastTitle = '', lastPosition = 0, confirmedPlaying = false;
     const evaluate = async request => {
       await attach();
       const result=await page.call('Runtime.evaluate',{expression:`(${spotifyPage.toString()})(${JSON.stringify(request || {})})`,returnByValue:true});
       if(result.exceptionDetails || !result.result?.value) throw new Error('Страница Spotify ещё загружается.');
       const state = result.result.value;
       if (!request?.action) {
-        if(state.title !== lastTitle || state.status !== 'attempting') confirmedPlaying = false;
-        if(state.title === lastTitle && state.status === 'attempting' && state.position_seconds > lastPosition + .05) confirmedPlaying = true;
-        lastTitle = state.title; lastPosition = state.position_seconds;
+        const sameTrack = state.track_id === lastTrackId && state.title === lastTitle;
+        if(!sameTrack || state.status !== 'attempting') confirmedPlaying = false;
+        if(sameTrack && state.status === 'attempting' && state.position_seconds > lastPosition + .05) confirmedPlaying = true;
+        lastTrackId = state.track_id; lastTitle = state.title; lastPosition = state.position_seconds;
         if(confirmedPlaying && state.status === 'attempting') state.status = 'playing';
       }
       return state;
@@ -260,7 +261,7 @@ async function main() {
     const input=readline.createInterface({input:process.stdin});
     let queue=Promise.resolve();
     input.on('line',line=>{ queue=queue.then(async()=>{
-      let request, expectedTitle = '';
+      let request, expectedTrackId = '', expectedTitle = '';
       try {
         request=JSON.parse(line);
         if(request.action==='close') {await stop(); return;}
@@ -290,7 +291,7 @@ async function main() {
         } else if(request.action==='browse') {
           output({type:'reply',id:request.id,success:true,catalog:await browse(request)}); return;
         } else if(request.action==='start') {
-          confirmedPlaying=false; lastTitle=''; lastPosition=0;
+          confirmedPlaying=false; lastTrackId=''; lastTitle=''; lastPosition=0;
           await page.call('Page.navigate',{url:spotifyUrl(request.url)});
           let point;
           for(let n=0;n<60;n++) {
@@ -299,6 +300,7 @@ async function main() {
             if(point.x !== undefined) break;
           }
           if(point?.x===undefined) throw new Error('Spotify не показал кнопку воспроизведения выбранной музыки.');
+          expectedTrackId=point.expected_track_id || '';
           expectedTitle=point.expected_title || '';
           if(!point.done) await click(page,point);
         } else if(request.action==='open') {
@@ -312,7 +314,7 @@ async function main() {
           }
         }
         await delay(200);
-        output({type:'reply',id:request.id,success:true,expected_title:expectedTitle,state:await evaluate()});
+        output({type:'reply',id:request.id,success:true,expected_track_id:expectedTrackId,expected_title:expectedTitle,state:await evaluate()});
       } catch(error) {output({type:'reply',id:request?.id,success:false,message:error.message});}
     });});
     input.on('close',()=>void stop());

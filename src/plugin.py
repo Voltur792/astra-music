@@ -28,7 +28,7 @@ from .tab_icon import TAB_ICON_SVG
 from .playback_host import PlaybackHost
 from .system_audio import SystemAudio
 from .desktop_widget import DesktopWidget
-from .spotify_browser import SpotifyBrowser
+from .spotify_browser import SpotifyBrowser, cover_sources
 from .radio_presenter import RadioPresenter, radio_settings
 from .yandex_playlist import playlist_reference
 from .music_extensions import MusicExtensions
@@ -160,6 +160,9 @@ def _vk_cover_url(value: Any) -> str:
 
 
 def _cover_url(service: str, value: Any) -> str:
+    if service == "spotify":
+        cover = str(value or "").strip()
+        return cover if cover_sources(cover) else ""
     return _vk_cover_url(value) if service == "vk" else _yandex_cover_url(value)
 
 
@@ -2439,17 +2442,23 @@ class AstraMusic(MusicExtensions, Plugin):
         track_id = str(self._pick(args, "track_id")).strip()
         if not track_id:
             return {"error": "Не указан идентификатор трека", "service": service}
+        url = str(self._pick(args, "url"))
+        if service == "spotify":
+            if not re.fullmatch(r"[a-zA-Z0-9]+", track_id):
+                return {"error": "Неверный идентификатор трека Spotify.", "service": service}
+            url = "https://open.spotify.com/track/" + track_id
         track = self._resolve_track(
             service,
             track_id,
             str(self._pick(args, "title")),
             str(self._pick(args, "artist")),
             str(self._pick(args, "album")),
-            str(self._pick(args, "url")),
+            url,
             str(self._pick(args, "context_id")),
             self._as_map(self._pick(args, "extra")),
+            cover_url=str(self._pick(args, "cover_url")),
         )
-        result = self._client(service).open_track(track)
+        result = {"url": url} if service == "spotify" else self._client(service).open_track(track)
         result["track"] = track.as_dict()
         return self._deliver(result, service)
 
@@ -3206,6 +3215,7 @@ class AstraMusic(MusicExtensions, Plugin):
         context_id: str = "",
         extra: str = "",
         kwargs: str = "",
+        cover_url: str = "",
     ) -> dict[str, Any]:
         args = self._args(
             kwargs,
@@ -3217,6 +3227,7 @@ class AstraMusic(MusicExtensions, Plugin):
             url=url,
             context_id=context_id,
             extra=extra,
+            cover_url=cover_url,
         )
         return await self._guarded(self._open_sync, args)
 

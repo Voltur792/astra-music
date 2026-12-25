@@ -68,6 +68,32 @@ test('song timing ignores Spotify Canvas video and native range rounding',()=>{
   assert.equal(state.status,'attempting'); // Transport confirms actual progress.
 });
 
+test('playback can be detected from the pause label or the media session', () => {
+  const {ids} = fixture();
+  ids['control-button-playpause'].getAttribute = () => 'Приостановить';
+  assert.equal(spotifyPage().status, 'attempting');
+  ids['control-button-playpause'].getAttribute = () => 'Pausieren';
+  navigator.mediaSession.playbackState = 'playing';
+  assert.equal(spotifyPage().status, 'attempting');
+  ids['control-button-playpause'].getAttribute = () => 'Воспроизвести';
+  assert.equal(spotifyPage().status, 'paused');
+});
+
+test('Spotify start reads the canonical track id on a localized page', () => {
+  const catalog = require('../ui/spotify-catalog.js');
+  const play = {
+    getAttribute: () => 'Приостановить',
+    getBoundingClientRect: () => ({left: 0, top: 0, width: 40, height: 40})
+  };
+  const main = {querySelector: selector => selector === 'h1' ? {textContent: 'Song Name'} : play};
+  global.location = {origin: 'https://open.spotify.com', pathname: '/intl-de/track/Relinked1/'};
+  global.document = {querySelector: selector => selector === 'main' ? main : selector.includes('user-widget') ? {} : null};
+  const result = catalog({action: 'start'});
+  assert.equal(result.expected_track_id, 'Relinked1');
+  assert.equal(result.expected_title, 'Song Name');
+  assert.equal(result.done, true);
+});
+
 test('slider commands target the visible custom bar, not hidden native input',()=>{
   fixture();
   const volume=spotifyPage({action:'volume',value:.25});
