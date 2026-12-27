@@ -19,6 +19,36 @@ function spotifyUrl(value = '') {
       !/^\/(?:$|(?:track|album|playlist|artist)\/[a-zA-Z0-9]+\/?$|genre\/[a-zA-Z0-9-]+\/?$|collection\/(?:tracks|playlists)\/?$|search(?:\/[^/?#]+(?:\/tracks)?)?\/?$)/.test(url.pathname)) throw new Error('Используйте ссылку на трек или плейлист open.spotify.com.');
   url.search = ''; url.hash = ''; return url.href;
 }
+function createPlaybackTracker() {
+  let previous, lastAdvance, advances = 0;
+  return (state, now = Date.now()) => {
+    const sameTrack = previous && state.track_id === previous.track_id
+      && state.title === previous.title && state.artist === previous.artist;
+    const delta = sameTrack ? state.position_seconds - previous.position_seconds : 0;
+    const elapsed = sameTrack ? (now - previous.time) / 1000 : 0;
+    previous = {...state, time: now};
+    const unknown = state.status === 'unknown';
+    if (!unknown && state.status !== 'attempting') {
+      advances = 0;
+      lastAdvance = now;
+      return state;
+    }
+    if (!sameTrack || delta < 0 || delta > elapsed + 1.5) {
+      advances = 0;
+      lastAdvance = now;
+    } else if (delta > .05) {
+      advances++;
+      lastAdvance = now;
+    } else if (now - lastAdvance > 3000) {
+      advances = 0;
+      if (unknown) return {...state, status: 'paused'};
+    }
+    // A single jump can be a seek. With an unfamiliar button, require two
+    // advances on the same song before reporting playback.
+    if (advances >= (unknown ? 2 : 1)) return {...state, status: 'playing'};
+    return unknown ? {...state, status: 'attempting'} : state;
+  };
+}
 class CDP {
   constructor(socket) {
     this.socket = socket; this.id = 0; this.pending = new Map();
@@ -198,20 +228,13 @@ async function main() {
       } catch(_) {await stopCapture().catch(()=>{});throw new Error('Не удалось передать звук Spotify в Discord с отключением локального звучания.');}
       finally {meterSuspended=false; lastMeterAttempt=0;}
     };
-    let lastTrackId = '', lastTitle = '', lastPosition = 0, confirmedPlaying = false;
+    let trackPlayback = createPlaybackTracker();
     const evaluate = async request => {
       await attach();
       const result=await page.call('Runtime.evaluate',{expression:`(${spotifyPage.toString()})(${JSON.stringify(request || {})})`,returnByValue:true});
       if(result.exceptionDetails || !result.result?.value) throw new Error('Страница Spotify ещё загружается.');
       const state = result.result.value;
-      if (!request?.action) {
-        const sameTrack = state.track_id === lastTrackId && state.title === lastTitle;
-        if(!sameTrack || state.status !== 'attempting') confirmedPlaying = false;
-        if(sameTrack && state.status === 'attempting' && state.position_seconds > lastPosition + .05) confirmedPlaying = true;
-        lastTrackId = state.track_id; lastTitle = state.title; lastPosition = state.position_seconds;
-        if(confirmedPlaying && state.status === 'attempting') state.status = 'playing';
-      }
-      return state;
+      return request?.action ? state : trackPlayback(state);
     };
     const readCatalog = async (connection, request) => {
       const result = await connection.call('Runtime.evaluate',{expression:`(${spotifyCatalog.toString()})(${JSON.stringify(request)})`,returnByValue:true});
@@ -291,7 +314,7 @@ async function main() {
         } else if(request.action==='browse') {
           output({type:'reply',id:request.id,success:true,catalog:await browse(request)}); return;
         } else if(request.action==='start') {
-          confirmedPlaying=false; lastTrackId=''; lastTitle=''; lastPosition=0;
+          trackPlayback = createPlaybackTracker();
           await page.call('Page.navigate',{url:spotifyUrl(request.url)});
           let point;
           for(let n=0;n<60;n++) {
@@ -325,6 +348,6 @@ async function prepareLogin(profile) {
   const release=await claimProfile(profile);
   try {await closeOrphanBrowser(profile);} finally {await release();}
 }
-module.exports={spotifyUrl,CDP,claimProfile,prepareLogin};
+module.exports={spotifyUrl,CDP,claimProfile,prepareLogin,createPlaybackTracker};
 if(require.main===module) (process.argv[2]==='--prepare-login' ? prepareLogin(process.argv[3]) : main()).catch(error=>{output({type:'failure',message:error.message});process.exitCode=1;});
 

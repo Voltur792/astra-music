@@ -162,6 +162,19 @@ def test_spotify_start_checks_playback_and_track_identity(plugin, monkeypatch, c
         assert title not in caplog.text and track_id not in caplog.text
 
 
+def test_spotify_voice_start_uses_search_title_without_a_heading_or_player_id(plugin, monkeypatch):
+    player = plugin._spotify
+    player.active = True
+    player.state = {"status": "playing", "track_id": "spotify-web", "title": "Династия"}
+    monkeypatch.setattr(player, "_wait_session", lambda: None)
+    monkeypatch.setattr(player, "request", lambda *a, **k: {"expected_title": ""})
+    clock = iter((0, 20))
+    monkeypatch.setattr("src.spotify_browser.time", SimpleNamespace(monotonic=lambda: next(clock)))
+    with Harness(plugin) as harness:
+        result = harness.call_tool("play_track", service="spotify", track_id="Song1", title="ДИНАСТИЯ")
+        assert result.json["playing"] is True
+
+
 def test_spotify_bands_are_scoped_to_current_music_session(plugin):
     player=plugin._spotify
     process=object()

@@ -1668,7 +1668,8 @@ class AstraMusic(MusicExtensions, Plugin):
         if not track_id:
             return {"error": "Не указан идентификатор трека", "service": service}
         if service == "spotify":
-            return self._spotify.start("https://open.spotify.com/track/" + track_id)
+            return self._spotify.start("https://open.spotify.com/track/" + track_id,
+                                       requested_title=str(self._pick(args, "title")))
         extra = self._as_map(self._pick(args, "extra"))
         if service == "vk" and not extra.get("owner_id") and self._vk_cookie_file.is_file():
             query = " ".join(

@@ -128,7 +128,8 @@ class SpotifyBrowser:
             "playlists": lambda: self.browse("playlists"),
             "tracks": lambda: self.browse("playlist_tracks", playlist_id=str(params.get("playlist_id", "")), limit=100),
             "playlist": lambda: self.playlist(str(params.get("playlist_id", "")), str(params.get("playlist_name", ""))),
-            "track": lambda: self.start("https://open.spotify.com/track/" + str(params.get("track_id", ""))),
+            "track": lambda: self.start("https://open.spotify.com/track/" + str(params.get("track_id", "")),
+                                        requested_title=str(params.get("title") or "")),
             "start": lambda: self.start(str(params.get("url", ""))),
             "mix": self.personal_mix,
         }
@@ -321,7 +322,7 @@ class SpotifyBrowser:
         rows = result.get(key, [])
         return {"service": "spotify", "query": query, "playlist_id": playlist_id, "count": len(rows), key: rows, "partial": result.get("partial", True)}
 
-    def start(self, url):
+    def start(self, url, requested_title=""):
         target = spotify_url(url)
         self._wait_session()
         if not self.active:
@@ -332,7 +333,8 @@ class SpotifyBrowser:
         started = self.request("start", url=target, _timeout=25)
         track_path = re.fullmatch(r"/track/([a-zA-Z0-9]+)/?", urlsplit(target).path)
         expected_id = (started.get("expected_track_id") or track_path[1]) if track_path else ""
-        expected_title = unicodedata.normalize("NFC", " ".join(started.get("expected_title", "").split()))
+        expected_title = started.get("expected_title") or requested_title
+        expected_title = unicodedata.normalize("NFC", " ".join(expected_title.split())).casefold()
         deadline = time.monotonic() + 20
         while True:
             state = self.state
@@ -344,7 +346,7 @@ class SpotifyBrowser:
                 if has_track_id:
                     track_matches = track_id == expected_id
                 elif expected_title:
-                    title = unicodedata.normalize("NFC", " ".join(state.get("title", "").split()))
+                    title = unicodedata.normalize("NFC", " ".join(state.get("title", "").split())).casefold()
                     track_matches = title == expected_title
             if status == "playing" and track_matches:
                 return {"success": True, "service": "spotify", "playing": True, "status": status,

@@ -17,12 +17,21 @@ function spotifyPage(request = {}) {
   // Spotify's Canvas videos are unrelated to the song. The player range uses
   // milliseconds; hidden native inputs snap .value to step, so read the React
   // value attribute for the precise position.
-  const position = progress?.tagName === 'INPUT' ? number(progress, 'value') / 1000 : number(progress, 'aria-valuenow');
-  const duration = progress?.tagName === 'INPUT' ? Number(progress.max) / 1000 : number(progress, 'aria-valuemax');
+  const clockSeconds = name => {
+    const clock = text(find(name));
+    if (!/^\d+(?::\d{2}){1,2}$/.test(clock)) return 0;
+    return clock.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0);
+  };
+  const position = (progress?.tagName === 'INPUT' ? number(progress, 'value') / 1000 : number(progress, 'aria-valuenow'))
+    || clockSeconds('playback-position');
+  const duration = (progress?.tagName === 'INPUT' ? Number(progress.max) / 1000 : number(progress, 'aria-valuemax'))
+    || clockSeconds('playback-duration');
   const playPause = find('control-button-playpause');
   const playLabel = playPause?.getAttribute('aria-label') || '';
+  const playButton = /^(play|воспроизвести|слушать)(\s|$)/i.test(playLabel);
   const playing = /pause|пауза|приостановить/i.test(playLabel)
-    || (!/^(play|воспроизвести|слушать)(\s|$)/i.test(playLabel) && navigator.mediaSession?.playbackState === 'playing');
+    || (!playButton && navigator.mediaSession?.playbackState === 'playing');
+  const paused = !playing && (playButton || navigator.mediaSession?.playbackState === 'paused');
   const loggedIn = Boolean(find('user-widget-link') || find('user-widget') || find('user-widget-button') || document.querySelector('button[aria-label="Профиль"],button[aria-label="Profile"]')) && !find('login-button');
   const controls = {
     'queue-open': find('control-button-queue'),
@@ -78,7 +87,7 @@ function spotifyPage(request = {}) {
   return {
     logged_in: loggedIn, track_id: title ? track || 'spotify-web' : '', title,
     artist: metadata?.artist || text(find('context-item-info-artist')), cover_url: cover,
-    status: title ? playing ? 'attempting' : 'paused' : 'ready',
+    status: title ? playing ? 'attempting' : paused ? 'paused' : 'unknown' : 'ready',
     position_seconds: position, duration_seconds: duration,
     volume: volume ? volume.tagName === 'INPUT' ? number(volume, 'value') / (Number(volume.max) || 1) : number(volume, 'aria-valuenow') / (number(volume, 'aria-valuemax') || 1) : null,
     can_next: enabled(controls.next), can_previous: enabled(controls.previous), can_seek: enabled(progress),

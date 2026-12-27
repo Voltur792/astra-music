@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const spotifyPage = require('../ui/spotify-page.js');
-const {spotifyUrl} = require('../ui/spotify-browser.cjs');
+const {spotifyUrl, createPlaybackTracker} = require('../ui/spotify-browser.cjs');
 
 test('personal mix prefers daylist and skips editorial playlists',()=>{
   const catalog=require('../ui/spotify-catalog.js');
@@ -77,6 +77,49 @@ test('playback can be detected from the pause label or the media session', () =>
   assert.equal(spotifyPage().status, 'attempting');
   ids['control-button-playpause'].getAttribute = () => 'Воспроизвести';
   assert.equal(spotifyPage().status, 'paused');
+});
+
+test('a localized player without a track link confirms playback through repeated progress', () => {
+  const {ids} = fixture();
+  const sample = createPlaybackTracker();
+  ids['control-button-playpause'].getAttribute = () => 'Pozastavit';
+  const progress = ids['playback-progressbar'].querySelector('slider');
+  const read = ms => {
+    progress.getAttribute = () => String(ms);
+    return sample(spotifyPage()).status;
+  };
+  assert.equal(read(1000), 'attempting');
+  assert.equal(read(1500), 'attempting');
+  assert.equal(read(2000), 'playing');
+  ids['control-button-playpause'].getAttribute = () => 'Play';
+  assert.equal(read(2500), 'paused');
+});
+
+test('a seek, a different track and a stationary position cannot confirm playback', () => {
+  const sample = createPlaybackTracker();
+  const state = {track_id:'spotify-web', title:'Song', artist:'One', status:'unknown'};
+  const read = (position_seconds, now) => sample({...state, position_seconds}, now).status;
+  assert.equal(read(1, 0), 'attempting');
+  assert.equal(read(44, 500), 'attempting');
+  assert.equal(read(44, 1000), 'attempting');
+  state.artist = 'Two';
+  assert.equal(read(45, 1500), 'attempting');
+  assert.equal(read(45.5, 2000), 'attempting');
+  assert.equal(read(46, 2500), 'playing');
+  assert.equal(read(46, 6000), 'paused');
+  assert.equal(read(46, 6500), 'paused');
+  assert.equal(read(46.5, 7000), 'attempting');
+  assert.equal(read(47, 7500), 'playing');
+});
+
+test('the visible player clock supplies timing when Spotify has no slider', () => {
+  const {ids} = fixture();
+  delete ids['playback-progressbar'];
+  ids['playback-position'] = {textContent:'1:25'};
+  ids['playback-duration'] = {textContent:'3:02'};
+  const state = spotifyPage();
+  assert.equal(state.position_seconds, 85);
+  assert.equal(state.duration_seconds, 182);
 });
 
 test('Spotify start reads the canonical track id on a localized page', () => {
