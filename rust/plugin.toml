@@ -1,7 +1,7 @@
 [plugin]
 id = "music-controller"
-name = "Astra Music"
-version = "3.0.0"
+name = "Music Controller"
+version = "3.0.1"
 min_astra_version = "0.2.9"
 description = "Rust playback engine for Astra Music"
 author = "Voltur"
