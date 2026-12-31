@@ -37,3 +37,37 @@ jobs:
         run: python -m pytest tests -q --tb=short
       - name: UI and audio JavaScript tests
         run: node --test tests/*.test.cjs
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      ASTRA_MUSIC_DATA_DIR: ${{ github.workspace }}/.tmp-rust-tests/music
+      SPT_INTEGRATION_DIR: ${{ github.workspace }}/.tmp-rust-tests/integrations
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev pkg-config libssl-dev protobuf-compiler zenity
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+      - name: Windows dependencies
+        if: runner.os == 'Windows'
+        run: choco install protoc -y --no-progress
+      - name: Rust tools
+        run: rustup toolchain install stable --profile minimal
+      - name: Test native plugin
+        working-directory: rust
+        run: cargo +stable test --locked
+      - name: Test web views
+        working-directory: rust
+        run: node --test tests/*.test.cjs
+      - name: Build native package
+        working-directory: rust
+        run: |
+          cargo +stable build --locked
+          node package.mjs debug

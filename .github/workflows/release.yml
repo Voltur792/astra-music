@@ -33,11 +33,11 @@ jobs:
     # token above. `astra-plugin init-ci` keeps this line current.
     uses: mihailinl/AstraPlugins/.github/workflows/plugin-release.yml@b6e9140d53060585c70280e979b58202f34966ba  # --ref
     with:
-      plugin-dir: .
+      plugin-dir: rust
       # The tag that releases THIS plugin, and nothing else in this repository.
       tag-prefix: "v"
       # Extra apt packages the Linux build needs, e.g. "libasound2-dev pkg-config".
-      linux-packages: ""
+      linux-packages: "libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev pkg-config libssl-dev"
     # No `secrets: inherit`, deliberately. This workflow declares no secrets,
     # so the job that runs your build.rs and your npm lifecycle scripts has
     # nothing to leak.

@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Музыка</title>
+  <script src="http://astra-plugin.localhost/bridge/astra-bridge.js"></script>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: white; font: 14px system-ui, sans-serif; display: grid; grid-template-columns: minmax(0,1fr); min-height: 100dvh; place-items: center }
+    main { width: min(100%, 560px); padding: 14px 18px; border-radius: 16px; background: linear-gradient(125deg,#222135,#47336e 65%,#733755) }
+    :root { color-scheme: normal }
+    body { color-scheme: dark }
+    html, body { background: transparent }
+    body.library { align-items: start; padding: clamp(12px, 2vw, 24px) }
+    .library main { width: min(100%, 1032px); padding: clamp(12px, 2vw, 24px); background: #1e1b2cde; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px }
+    .library header { background: linear-gradient(125deg,#4b3271,#8b395c); padding: 16px; border-radius: 16px }
+    .library footer { margin-bottom: 4px }
+    #menu { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-bottom: 1px solid #ffffff20 }
+    #tabs { margin: 0; gap: 4px }
+    #support { margin-left: auto; color: #e6dafd; background: transparent; font-size: 13px; padding: 9px 12px }
+    #support:hover { background: #ffffff10 }
+    #tabs button { background: transparent; padding: 10px 12px; border-radius: 0; border-bottom: 2px solid transparent; color: #d7caec }
+    #tabs button[aria-selected=true] { border-color: #ffb6d2; font-weight: 650; color: #fff }
+    #tabs button:hover { color: #fff; background: #ffffff0a }
+    #player, #library, #settings, #connections { min-width: 0 }
+    #settings, #connections { grid-column: 1 / -1 }
+    #settings { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%, 320px),1fr)); align-items: start }
+    #visual { grid-column: 1 / -1 }
+    #ranges { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 260px),1fr)); gap: 8px 20px }
+    .sources { margin: 0 0 12px; gap: 6px }
+    .sources button { padding: 9px 10px }
+    .sources button::after { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 8px; background: #bfb4cf }
+    .sources button[data-state=ready]::after { background: #55dea6 }
+    .sources button[data-state=error]::after { background: #ff9a94 }
+    .sources #radio::after, .sources #local::after { display: none }
+    .sources button[aria-pressed=true][data-state=ready]::after { background: #087952 }
+    .sources button[aria-pressed=true][data-state=error]::after { background: #ab343e }
+    #connectionNotice { color: #e0d6ed; font-size: 13px; overflow-wrap: anywhere }
+    #connectionNotice button { color: #ffd2e6; background: transparent; text-decoration: underline; text-underline-offset: 3px }
+    #connections article { padding: 16px 0; border-bottom: 1px solid #ffffff20 }
+    #connections article:last-child { border-bottom: 0 }
+    #connections h2 { font-size: 16px; margin: 0 0 6px }
+    #connections p { margin: 8px 0; line-height: 1.55; color: #ded4ef; overflow-wrap: anywhere }
+    #connections form { flex-wrap: wrap }
+    #radioFilters:not([hidden]), #radioUrl { display: flex; flex-wrap: wrap; gap: 8px }
+    #radioFilters input, #radioUrl input { flex: 1 1 140px }
+    #radioFilters input:first-child { flex-basis: 100px }
+    #connections input { flex: 1 1 230px }
+    #connections .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px }
+    #connections .help { max-width: 68ch }
+    #connections summary { color: #ffcee0 }
+    #connections details { margin: 6px 0 }
+    #connections code { overflow-wrap: anywhere }
+    .connectionState[data-state=ready] { color: #7de6bd }
+    .connectionState[data-state=error] { color: #ffb6ac }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #ffc0e4; outline-offset: 3px }
+    ::selection { background: #f8ccea; color: #291a32 }
+    * { scrollbar-width: thin; scrollbar-color: #887b9d transparent }
+    form, nav { display: flex; gap: 8px; margin: 12px 0 }
+    nav { flex-wrap: wrap }
+    .sources button[aria-pressed=true] { background: #e7dcff; color: #231831; font-weight: 650 }
+    .sources button[aria-pressed=false] { background: #ffffff10; color: #fff }
+    #login { background: #176fd4 }
+    [hidden] { display: none !important }
+    #wave { background: linear-gradient(105deg,#ffca67,#ff889e); color: #381b29; font-weight: 650 }
+    input[type=search], #radioFilters input, #stationUrl, #oauthLink { padding: 10px 14px; border: 1px solid #ffffff30; background: #ffffff0a; color: white; border-radius: 14px; font: inherit }
+    input[type=search]::placeholder { color: #bcb2d3 }
+    #results { display: grid; grid-template-columns: minmax(0,1fr); gap: 3px }
+    #results section { margin: 0 }
+    #results section .row { flex: 1; min-width: 0; overflow-wrap: anywhere }
+    .row { display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 12px; background: transparent; padding: 9px 10px }
+    .row div { flex: 1; min-width: 0 }
+    .row strong { font-size: 15px }
+    .row img { width: 40px; height: 40px; object-fit: cover }
+    #status { color: #d7c6ec; padding: 8px 0 }
+    #status:empty { display: none }
+    #cover { object-fit: cover; aspect-ratio: 1 }
+    header, footer, section { display: flex; align-items: center; gap: 12px }
+    header div { flex: 1; min-width: 0 }
+    strong, small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    strong { font-size: 17px }
+    small { color: #e6dafd; margin-top: 3px }
+    img { width: 43px; border-radius: 12px }
+    button { cursor: pointer; border: 0; color: inherit; background: #ffffff19; border-radius: 24px; padding: 9px 13px; font: inherit }
+    button:hover { background: #ffffff38 }
+    button:disabled { opacity: .35; cursor: default }
+    section { margin: 9px 0; font-size: 12px; font-variant-numeric: tabular-nums }
+    input { accent-color: #ffb6d2; min-width: 0; width: 100%; margin: 0 }
+    footer { gap: 6px }
+    footer button { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; padding: 8px }
+    footer svg { width: 18px; height: 18px; fill: currentColor }
+    footer button[aria-pressed=true], #toggle { background: var(--accent, #ffdfed); color: var(--on-accent, #432444) }
+    #toggle { min-width: 40px }
+    #toggle:not(:disabled):hover, footer button[aria-pressed=true]:hover { filter: brightness(1.12) }
+    #player input[type=range] { accent-color: var(--accent, #ffb6d2) }
+    #player[data-custom] input[type=range] { appearance: none; background: transparent; height: 24px; cursor: pointer }
+    #player[data-custom] input[type=range]::-webkit-slider-runnable-track { height: 5px; background: linear-gradient(to right, var(--accent) var(--progress, 0%), #ffffff38 var(--progress, 0%)); border-radius: 6px }
+    #player[data-custom] input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height: 15px; border-radius: 50%; background: var(--accent); margin-top: -5px; border: 1px solid var(--on-accent) }
+    #player[data-custom] input[type=range]:disabled { opacity: .48; cursor: default }
+    #player[data-custom] header small { color: inherit }
+    body:not(.library) #player[data-custom] button:not(#toggle):not([aria-pressed=true]) { background: color-mix(in srgb, currentColor 12%, transparent) }
+    #volume { margin-left: auto; max-width: 110px; flex: 1 }
+    #error { color: #ffdbab; margin-top: 6px }
+    details { margin-top: 14px }
+    summary { cursor: pointer; padding: 8px 0 }
+    fieldset { min-width: 0; padding: 12px 16px 16px; border: 1px solid #ffffff24; border-radius: 12px; margin: 0; line-height: 1.4 }
+    fieldset legend { padding: 0 8px }
+    fieldset label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px }
+    fieldset input[type=checkbox] { width: 16px; height: 16px; flex: none }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px }
+    .controls + .controls, #ranges { margin-top: 12px }
+    .confirmation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0 }
+    .confirmation span { flex-basis: 100%; line-height: 1.5 }
+    #queueWindow { margin-top: 10px }
+    .controls select { max-width: 100%; min-width: 0 }
+    .controls label { max-width: 100% }
+    input[type=color] { width: 48px; height: 36px; flex: none; padding: 3px; border: 1px solid #ffffff47; border-radius: 8px; background: #ffffff0a; cursor: pointer }
+    input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
+    input[type=color]::-webkit-color-swatch { border: 0; border-radius: 5px }
+    .colorField { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+    .colorNotice { display: block; color: #ded4ef; overflow-wrap: anywhere }
+    .colorNotice:not(:empty) { margin-top: 8px }
+    #ranges label { display: grid; grid-template-columns: 100px minmax(0,1fr) }
+    select, #token { padding: 8px; background: #312a46; border: 1px solid #ffffff25; color: white; border-radius: 10px; font: inherit }
+    #hotkeyList section { flex-wrap: wrap; gap: 8px; font-size: 14px }
+    #hotkeyList section span { flex: 1 1 140px }
+    #hotkeys p { color: #ded4ef; margin: 4px 0 12px; line-height: 1.5 }
+    #hotkeyMessage { color: #ffb6ac; display: block; overflow-wrap: anywhere }
+    #queueList { max-height: min(245px, 38vh); overflow: auto; margin-top: 12px }
+    #queueList .row { width: 100%; gap: 10px; padding: 8px 10px }
+    #queueList .row[aria-current=true] { background: #ffffff14; color: #ffdfed }
+    #player[data-custom] #queueList .row[aria-current=true] { background: var(--accent); color: var(--on-accent) }
+    #player[data-custom] #queueList .row[aria-current=true] :is(small,.number) { color: inherit }
+    #queueList .row img { width: 34px; height: 34px; border-radius: 8px }
+    #queueList .row strong { font-size: 14px }
+    #queueList .row small { font-size: 12px; margin: 1px 0 0 }
+    #queueList .row .number { width: 20px; text-align: center; color: #dbd3e9; font-variant-numeric: tabular-nums }
+    #meter { width: 100%; height: 44px; margin-top: 6px; pointer-events: none }
+    body:not(.library) main { max-height: 100dvh; overflow: hidden }
+    body:not(.library) #player:has(#queueList:not([hidden])) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      height: calc(100dvh - 28px);
+      gap: 8px;
+    }
+    body:not(.library) #player:has(#queueList:not([hidden])) :is(header,section,footer,#meter) { display: none }
+    body:not(.library) #queueList { margin: 0; max-height: none; min-height: 0 }
+    body:not(.library) #queueList .row { padding: 8px; gap: 8px }
+    #queueActions { display: flex; align-items: center; gap: 8px; margin-top: 10px }
+    #queueActions button { margin: 0 }
+    body:not(.library) #queueActions { margin: 0; justify-content: space-between }
+    body:not(.library) #queueActions button { font-size: 13px; padding: 8px }
+    .library #queueBack { display: none }
+    @media (min-width: 860px) {
+      .library main { grid-template-columns: minmax(350px, 0.9fr) minmax(390px, 1.1fr); gap: 20px 28px }
+      .library #player { position: sticky; top: 16px; align-self: start }
+      #settings, #connections { grid-column: 2 }
+      #settings { grid-template-columns: minmax(0,1fr) }
+    }
+    @media (max-width: 460px) {
+      main { padding: 10px }
+      header { gap: 6px }
+      .library header { padding: 10px }
+      img { width: 32px }
+      button { padding: 8px 9px }
+      footer { gap: 4px }
+      footer button { flex-basis: 30px; width: 30px; height: 32px; padding: 6px }
+      #toggle { min-width: 30px }
+      #tabs button { padding: 9px 6px }
+      #tabs { gap: 0 }
+      #support { margin-left: 0 }
+      #menu { gap: 2px }
+      #settings fieldset { padding-inline: 12px }
+      #hotkeyList section span { flex-basis: 100% }
+    }
+    @media (max-width: 300px) {
+      footer button { flex-basis: 26px; width: 26px }
+      #toggle { min-width: 26px }
+      #ranges label { grid-template-columns: 85px minmax(0,1fr) }
+      #volume { min-width: 36px }
+    }
+    @media (max-height: 190px) {
+      body:not(.library) #meter { display: none }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="menu" hidden>
+    <nav id="tabs" role="tablist" aria-label="Разделы плеера" hidden>
+      <button id="libraryTab" role="tab" aria-controls="library" aria-selected="true">Музыка</button>
+      <button id="connectionsTab" role="tab" aria-controls="connections" aria-selected="false">Подключения</button>
+      <button id="settingsTab" role="tab" aria-controls="settings" aria-selected="false">Настройки</button>
+    </nav>
+    <button id="support">Сообщить об ошибке</button>
+    </div>
+    <div id="player">
+    <header>
+      <img id="cover" src="icon.png" alt="">
+      <div><strong id="title">Музыка</strong><small id="artist">Astra Music</small></div>
+    </header>
+    <section><span id="time">0:00</span><input aria-label="Позиция" id="seek" type="range" min="0" step="0.1"><span id="duration">0:00</span></section>
+    <footer>
+      <button id="previous" aria-label="Предыдущий трек"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zM19 5v14L8 12z"/></svg></button>
+      <button id="toggle" aria-label="Воспроизвести"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="toggleIcon" d="M6 4v16l13-8z"/></svg></button>
+      <button id="next" aria-label="Следующий трек"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
+      <button id="stop" aria-label="Остановить"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+      <button id="like" aria-label="Нравится" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path id="heart" d="M12 20 4 12C-2 5 7 0 12 6c5-6 14-1 8 6Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="queue" aria-label="Очередь" aria-controls="queueList" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h12v2H3z"/></svg></button>
+      <input id="volume" aria-label="Громкость" type="range" min="0" max="100">
+    </footer>
+    <div id="error" role="status" hidden></div>
+    <div id="queueActions" hidden>
+      <button id="queueBack">Назад</button>
+      <button id="queueWindow">Открыть очередь в окне</button>
+    </div>
+    <div id="queueList" hidden></div>
+    <canvas id="meter" hidden></canvas>
+    </div>
+    <div id="library" role="tabpanel" aria-labelledby="libraryTab" hidden>
+      <nav class="sources" aria-label="Музыкальный сервис">
+        <button id="yandex" aria-pressed="true">Яндекс Музыка</button>
+        <button id="vk" aria-pressed="false">VK Музыка</button>
+        <button id="spotify" aria-pressed="false">Spotify</button>
+        <button id="radio" aria-pressed="false">Радио</button>
+        <button id="local" aria-pressed="false">Файлы</button>
+      </nav>
+      <nav id="localActions" hidden>
+        <button id="addFiles">Добавить файлы</button>
+        <button id="addFolder">Добавить папку</button>
+        <button id="clearFiles" hidden>Очистить список</button>
+      </nav>
+      <div id="confirmClear" class="confirmation" hidden>
+        <span>Очистить список и остановить локальное воспроизведение? Файлы останутся на диске.</span>
+        <button id="clearConfirm">Очистить</button>
+        <button id="clearCancel">Отмена</button>
+      </div>
+      <div id="connectionNotice" hidden><span id="vkStatus"></span> <button id="connectionsLink">Подключения</button></div>
+      <form id="search">
+        <input id="query" type="search" aria-label="Поиск в Яндекс Музыке" placeholder="Трек, исполнитель или ссылка на плейлист" required>
+        <button>Найти</button>
+      </form>
+      <div id="radioFilters" hidden>
+        <input id="country" maxlength="2" placeholder="Страна (RU)" aria-label="Двухбуквенный код страны">
+        <input id="tag" placeholder="Жанр (rock)" aria-label="Жанр радиостанции">
+      </div>
+      <form id="radioUrl" hidden>
+        <input id="stationUrl" type="url" required placeholder="Ссылка на радиостанцию" aria-label="Ссылка на радиостанцию">
+        <button>Слушать</button>
+        <button type="submit" id="saveStation">Сохранить</button>
+      </form>
+      <nav id="serviceActions">
+        <button id="wave">Моя волна</button>
+        <button id="mine" hidden>Мои треки</button>
+        <button id="playlists">Мои плейлисты</button>
+        <button id="playAll" hidden>Слушать плейлист</button>
+      </nav>
+      <div id="status" role="status"></div>
+      <div id="results"></div>
+      <button id="moreStations" hidden>Ещё станции</button>
+      <button id="moreTracks" hidden>Ещё треки</button>
+    </div>
+    <div id="connections" role="tabpanel" aria-labelledby="connectionsTab" hidden>
+      <article>
+        <h2>Яндекс Музыка</h2>
+        <span class="connectionState" id="yandexState" role="status"></span>
+        <form id="tokenForm">
+          <input type="password" id="token" autocomplete="off" placeholder="Токен Яндекс Музыки" aria-label="Токен Яндекс Музыки" required>
+          <button>Подключить</button>
+          <button type="button" data-refresh="yandex">Проверить</button>
+          <button type="button" id="disconnectYandex" hidden>Отключить</button>
+        </form>
+        <div id="confirmDisconnect" class="confirmation" hidden>
+          <span>Удалить сохранённый токен Яндекс Музыки из Astra Music?</span>
+          <button id="disconnectConfirm">Удалить токен</button>
+          <button id="disconnectCancel">Отмена</button>
+        </div>
+        <details class="help">
+          <summary>Как получить токен Яндекс Музыки</summary>
+          <p>Откройте страницу авторизации в браузере, войдите в нужный аккаунт Яндекса и разрешите доступ.</p>
+          <form id="oauthForm">
+            <input id="oauthLink" readonly aria-label="Ссылка для получения токена" value="https://oauth.yandex.ru/authorize?response_type=token&amp;client_id=23cabbbdc6cd418abb4b39c32c41195d">
+            <button type="button" id="copyLink">Скопировать ссылку</button>
+            <button type="button" id="authorize">Открыть в браузере</button>
+          </form>
+          <p>В адресе страницы скопируйте значение после <code>access_token=</code> до следующего <code>&amp;</code>. Вставьте только это значение в поле токена и нажмите «Подключить». Для прослушивания нужна подписка Яндекс Плюс.</p>
+        </details>
+      </article>
+      <article>
+        <h2>VK Музыка</h2>
+        <span class="connectionState" id="vkState" role="status"></span>
+        <div class="actions">
+          <button id="login">Войти через VK</button><button data-refresh="vk">Проверить</button>
+          <button id="forgetVk">Удалить сохранённый вход</button>
+        </div>
+        <div class="confirmation" id="confirmVk" hidden>
+          <span>Удалить профиль VK из Astra Music? Чтобы слушать музыку, потребуется войти снова.</span>
+          <button id="removeVk">Удалить профиль</button><button id="cancelVk">Отмена</button>
+        </div>
+      </article>
+      <article>
+        <h2>Spotify</h2>
+        <span class="connectionState" id="spotifyState" role="status"></span>
+        <div class="actions">
+          <button id="spotifyLogin">Войти в Spotify</button><button data-refresh="spotify">Проверить</button>
+          <button id="spotifyActivate">Управлять из Astra</button>
+          <button id="spotifyClose">Закрыть Spotify</button>
+        </div>
+        <div class="actions">
+          <label><input type="checkbox" id="spotifyHidden" checked> Работать без окна браузера</label>
+          <button id="forgetSpotify">Удалить сохранённый вход</button>
+        </div>
+        <div class="confirmation" id="confirmSpotify" hidden>
+          <span>Удалить профиль Spotify из Astra Music? Потребуется войти снова.</span>
+          <button id="removeSpotify">Удалить профиль</button><button id="cancelSpotify">Отмена</button>
+        </div>
+        <output id="spotifyMessage" role="status"></output>
+      </article>
+    </div>
+    <div id="settings" role="tabpanel" aria-labelledby="settingsTab" hidden>
+        <fieldset id="themeSettings">
+          <legend>Оформление плеера</legend>
+          <div class="controls">
+            <label>Цвета <select id="themeMode"><option value="provider">Стандартные</option><option value="custom">Свои</option></select></label>
+            <label><input id="winter" type="checkbox" checked> Новогодняя тема</label>
+          </div>
+          <div id="themeColors" class="controls" hidden>
+            <label>Фон <input id="themeBackground" type="color"></label>
+            <label>Акцент <input id="themeAccent" type="color"></label>
+          </div>
+          <output class="colorNotice" role="status"></output>
+        </fieldset>
+        <fieldset id="desktopSettings">
+          <legend>Виджет на рабочем столе</legend>
+          <div class="controls">
+          <label><input id="desktopEnabled" type="checkbox"> Показать</label>
+          <label><input id="desktopTop" type="checkbox"> Поверх окон</label>
+          <label>Прозрачность <input id="desktopOpacity" type="range" min="0" max="80"></label>
+          <button id="desktopReset" type="button">Вернуть виджет на экран</button>
+          </div>
+        </fieldset>
+        <fieldset id="hotkeys">
+          <legend>Горячие клавиши</legend>
+          <p>Для стрелок используйте Alt или Win. Стрелки с Ctrl и Shift остаются для работы с текстом.</p>
+          <div id="hotkeyList"></div>
+          <label>Шаг перемотки
+            <select id="seekStep">
+              <option value="5">5 секунд</option>
+              <option value="10" selected>10 секунд</option>
+              <option value="15">15 секунд</option>
+              <option value="20">20 секунд</option>
+              <option value="30">30 секунд</option>
+              <option value="60">1 минута</option>
+            </select>
+          </label>
+          <output id="hotkeyMessage" role="status"></output>
+        </fieldset>
+        <fieldset id="presenter">
+          <legend>Радиоведущая</legend>
+          <div class="controls">
+          <label><input id="announce" type="checkbox"> Включить</label>
+          <select id="every" aria-label="Частота подводок">
+            <option value="1">Каждая песня</option><option value="3">Каждая третья</option><option value="5">Каждая пятая</option>
+          </select>
+          <select id="when" aria-label="Момент подводки"><option value="start">В начале</option><option value="end">За 20 секунд до конца</option></select>
+          <label><input id="announceNext" type="checkbox"> Объявлять следующую песню</label>
+          </div>
+        </fieldset>
+        <fieldset id="visual">
+          <legend>Цветомузыка</legend>
+          <div class="controls">
+          <select id="visualMode" aria-label="Источник звука"><option value="music">Только музыка</option><option value="all">Все звуки</option><option value="off">Выключить</option></select>
+          <label><input id="visualWidget" type="checkbox"> В плеере</label>
+          <label><input id="visualBg" type="checkbox"> На фоне Astra</label>
+          </div>
+          <div class="controls">
+          <select id="style" aria-label="Стиль"></select>
+          <select id="palette" aria-label="Палитра"><option value="original">Исходная</option><option value="single">Один цвет</option><option value="gradient">Два цвета</option></select>
+          </div>
+          <div class="controls" id="paletteColors" hidden>
+          <label id="firstColor">Первый цвет <input id="color1" type="color"></label>
+          <label id="secondColor" hidden>Второй цвет <input id="color2" type="color"></label>
+          </div>
+          <output class="colorNotice" role="status"></output>
+          <div id="ranges"></div>
+        </fieldset>
+    </div>
+  </main>
+  <script src="audio-spectrum.js"></script>
+  <script src="sliders.js"></script>
+  <script src="bridge.js"></script>
+  <script src="screen-color.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

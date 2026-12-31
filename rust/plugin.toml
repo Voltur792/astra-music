@@ -1,0 +1,26 @@
+[plugin]
+id = "music-controller"
+name = "Astra Music"
+version = "3.0.0"
+min_astra_version = "0.2.9"
+description = "Rust playback engine for Astra Music"
+author = "Voltur"
+license = "MIT"
+
+[entry]
+command = "target/release/astra-music"
+
+[capabilities]
+tools = true
+actions = true
+event_handlers = true
+music_provider = true
+ui_contributions = true
+
+[permissions]
+send_chat_message = { reason = "Радиоведущая объявляет треки по желанию пользователя" }
+subscribe_events = { types = ["state_changed", "tts_started", "tts_completed", "tts_interrupted"], reason = "Приглушение музыки во время речи Astra и восстановление громкости" }
+
+[platform]
+os = ["windows", "linux", "macos"]
+arch = ["x86_64"]
