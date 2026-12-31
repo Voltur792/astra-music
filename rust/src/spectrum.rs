@@ -103,8 +103,14 @@ impl<S: Source> Source for Meter<S> {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 pub type SystemAudio = cpal::Stream;
+
+#[cfg(target_os = "macos")]
+pub struct SystemAudio {
+    // Dropping the sender stops the worker and releases CoreAudio on its own thread.
+    _stop: std::sync::mpsc::Sender<()>,
+}
 
 #[cfg(windows)]
 pub fn output(bands: Bands) -> Result<SystemAudio, String> {
@@ -132,6 +138,28 @@ fn is_loopback(name: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn output(bands: Bands) -> Result<SystemAudio, String> {
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let (ready, result) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("astra-music-loopback".into())
+        .spawn(move || match macos_loopback(bands) {
+            Ok(stream) => {
+                if ready.send(Ok(())).is_ok() {
+                    let _ = stopped.recv();
+                }
+                drop(stream);
+            }
+            Err(error) => {
+                let _ = ready.send(Err(error));
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    result.recv().map_err(|error| error.to_string())??;
+    Ok(SystemAudio { _stop: stop })
+}
+
+#[cfg(target_os = "macos")]
+fn macos_loopback(bands: Bands) -> Result<cpal::Stream, String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let configured = std::env::var("ASTRA_MUSIC_LOOPBACK").ok();
     let device = cpal::default_host()
@@ -154,7 +182,7 @@ fn capture(
     device: cpal::Device,
     config: cpal::SupportedStreamConfig,
     bands: Bands,
-) -> Result<SystemAudio, String> {
+) -> Result<cpal::Stream, String> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let channels = config.channels();
     let mut meter = Analyzer::new(bands);
