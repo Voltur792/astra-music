@@ -11,6 +11,12 @@ if (!['debug', 'release'].includes(profile)) throw new Error('Expected debug or 
 const output = join(root, 'target', 'package-' + os);
 mkdirSync(join(output, 'bin'), {recursive: true});
 mkdirSync(join(output, 'ui'), {recursive: true});
+mkdirSync(join(output, 'locales'), {recursive: true});
+copyFileSync(join(root, 'icon.png'), join(output, 'icon.png'));
+copyFileSync(join(root, 'locales.lock.json'), join(output, 'locales.lock.json'));
+for (const name of readdirSync(join(root, 'locales'))) {
+  copyFileSync(join(root, 'locales', name), join(output, 'locales', name));
+}
 copyFileSync(join(root, 'target', profile, binary), join(output, 'bin', binary));
 for (const name of readdirSync(join(root, 'ui'))) {
   copyFileSync(join(root, 'ui', name), join(output, 'ui', name));

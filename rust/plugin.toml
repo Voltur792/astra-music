@@ -1,9 +1,9 @@
 [plugin]
 id = "music-controller"
 name = "Music Controller"
-version = "3.0.1"
+version = "3.0.2"
 min_astra_version = "0.2.9"
-description = "Rust playback engine for Astra Music"
+description = "Search and play music from Yandex Music, VK Music and Spotify. Listen to radio and local files, manage playlists and control playback by voice."
 author = "Voltur"
 license = "MIT"
 
