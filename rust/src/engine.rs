@@ -164,6 +164,14 @@ pub fn pick_music(folder: bool) -> astra_plugin_sdk::anyhow::Result<Vec<PathBuf>
     })
 }
 
+pub(crate) struct Startup {
+    pub player: Player,
+    pub receiver: mpsc::Receiver<Command>,
+    pub files: Vec<PathBuf>,
+    pub tracks: Vec<Track>,
+    pub autoplay: bool,
+}
+
 pub(crate) struct Engine {
     player: Player,
     receiver: mpsc::Receiver<Command>,
@@ -228,14 +236,16 @@ pub(crate) fn volume_percent(value: &str) -> Result<i32, MusicRefusal> {
         .ok_or_else(|| unavailable("Громкость должна быть от 0 до 100"))
 }
 
+impl Startup {
+    pub(crate) fn run(self, lifetime: std::sync::Weak<std::sync::Mutex<Option<Startup>>>) {
+        // CoreAudio streams must stay on the playback thread.
+        Engine::new(self).run(lifetime);
+    }
+}
+
 impl Engine {
-    pub(crate) fn new(
-        player: Player,
-        receiver: mpsc::Receiver<Command>,
-        files: Vec<PathBuf>,
-        autoplay: bool,
-    ) -> Self {
-        let tracks = Self::tracks(&files);
+    fn new(startup: Startup) -> Self {
+        let Startup { player, receiver, files, tracks, autoplay } = startup;
         let (feedback, events) = std::sync::mpsc::channel::<(Track, &'static str, f64)>();
         std::thread::spawn(move || {
             while let Ok((track, kind, seconds)) = events.recv() {
@@ -265,7 +275,7 @@ impl Engine {
         }
     }
 
-    fn tracks(files: &[PathBuf]) -> Vec<Track> {
+    pub(crate) fn tracks(files: &[PathBuf]) -> Vec<Track> {
         files
             .iter()
             .enumerate()
@@ -591,7 +601,7 @@ impl Engine {
         self.player.stop(self.revision);
     }
 
-    pub(crate) fn run(mut self, lifetime: std::sync::Weak<std::sync::Mutex<Option<Engine>>>) {
+    fn run(mut self, lifetime: std::sync::Weak<std::sync::Mutex<Option<Startup>>>) {
         if self.autoplay
             && let Err(error) = self.play(0)
         {

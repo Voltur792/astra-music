@@ -105,7 +105,7 @@ pub struct Player {
     publisher: MusicPublisher,
     pub(crate) commands: mpsc::Sender<Command>,
     pub(crate) remote: crate::remote::SharedRemote,
-    startup: Option<Arc<Mutex<Option<crate::engine::Engine>>>>,
+    startup: Option<Arc<Mutex<Option<crate::engine::Startup>>>>,
     pub(crate) catalog: Arc<Mutex<Vec<Track>>>,
     pub(crate) local_revision: Arc<AtomicU64>,
     pub(crate) discord_files: Arc<Mutex<Vec<std::path::PathBuf>>>,
@@ -150,9 +150,16 @@ impl Player {
             files
         };
         *player.discord_files.lock().unwrap() = files.clone();
-        let engine = crate::engine::Engine::new(player.clone(), receiver, files, autoplay);
-        *player.catalog.lock().unwrap() = engine.tracks.clone();
-        player.startup = Some(Arc::new(Mutex::new(Some(engine))));
+        let tracks = crate::engine::Engine::tracks(&files);
+        *player.catalog.lock().unwrap() = tracks.clone();
+        let startup = crate::engine::Startup {
+            player: player.clone(),
+            receiver,
+            files,
+            tracks,
+            autoplay,
+        };
+        player.startup = Some(Arc::new(Mutex::new(Some(startup))));
         player
     }
 
