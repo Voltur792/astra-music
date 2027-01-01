@@ -28,6 +28,7 @@ async fn isolated_profile() {
         std::env::var_os("ASTRA_MUSIC_DATA_DIR").as_deref(),
         Some(root.as_os_str())
     );
+    check_clean_profile(&root).await;
     std::fs::write(
         root.join("settings.json"),
         json!({
@@ -135,4 +136,45 @@ async fn isolated_profile() {
         response
     );
     host.shutdown().await;
+}
+
+async fn check_clean_profile(root: &std::path::Path) {
+    let path = root.join("settings.json");
+    assert!(!path.exists());
+    let (player, _) = Player::new();
+    let host = Harness::new(player).start().await.unwrap();
+    let theme = json!({"mode":"custom","background":"#18181b","accent":"#ffcc00"});
+    let presenter = json!({"enabled":true,"announce_next":true,"every":3,"when":"end"});
+    let visualizer = json!({"mode":"all","style":"silk","widget":true,"background":true,
+        "customizations":{"silk":{"scale":1.5,"palette":"single","color1":"#abcdef"}}});
+    let desktop = json!({"enabled":true,"on_top":true,"transparency":25});
+    let keys = json!({"seek_step":15,"forward":{"vk":39,"modifiers":1}});
+    for (method, args) in [
+        ("music_radio_set", json!({"settings":presenter})),
+        ("music_visualizer_set", json!({"settings":visualizer})),
+        ("music_desktop_set", desktop.clone()),
+        ("music_hotkeys", json!({"bindings":keys})),
+        ("music_winter_set", json!({"enabled":false})),
+        ("music_widget_theme_set", json!({"settings":theme})),
+    ] {
+        host.ui_call(method, args).await.unwrap();
+    }
+    host.shutdown().await;
+    let (player, _) = Player::new();
+    let host = Harness::new(player).start().await.unwrap();
+    for (method, expected) in [
+        ("music_radio_get", json!({"settings":presenter})),
+        ("music_widget_theme_get", theme),
+        ("music_hotkeys", json!({"bindings":keys,"message":""})),
+        ("music_desktop_get", json!({"settings":desktop})),
+    ] {
+        let response = host.ui_call(method, json!({})).await.unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&response).unwrap(), expected);
+    }
+    let response = host.ui_call("music_visualizer_get", json!({})).await.unwrap();
+    let state: serde_json::Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(state["settings"], visualizer);
+    assert_eq!(state["winter"], false);
+    host.shutdown().await;
+    std::fs::remove_file(path).unwrap();
 }

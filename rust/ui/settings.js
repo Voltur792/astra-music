@@ -55,7 +55,7 @@ async function setupSettings() {
     call('music_yandex_disconnect');
   };
   const load = async (method, section) => {
-    try { return await backend(method); }
+    try { return (await backend(method)) ?? {}; }
     catch (error) {
       const fieldset = element(section).closest('fieldset');
       fieldset.disabled = true;
