@@ -4,6 +4,28 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const script = path => fs.readFileSync(require.resolve(path), 'utf8');
 
+test('Astra language tags select player labels with an English fallback', () => {
+  for (const [language, expected] of [
+    ['ru', 'Музыка'], ['ja-JP', '音楽'], ['zh_CN', '音乐'], ['en', 'Music'], ['de', 'Music']
+  ]) {
+    const node = {data:' Музыка '};
+    const document = {
+      documentElement:{}, title:'Музыка',
+      createTreeWalker() {
+        let seen = false;
+        return {currentNode:node, nextNode() { if (seen) return false; seen = true; return true; }};
+      },
+      querySelectorAll:()=>[]
+    };
+    const context = vm.createContext({document, language, NodeFilter:{SHOW_TEXT:4}});
+    vm.runInContext(script('../ui/i18n.js'), context);
+    vm.runInContext('localizePlayer(language)', context);
+    assert.equal(document.title, expected);
+    assert.equal(node.data, ' ' + expected + ' ');
+    assert.equal(vm.runInContext("tr('Unknown message')", context), 'Unknown message');
+  }
+});
+
 test('Spotify clears a stale login error when the connection changes', () => {
   const elements = new Map();
   const get = id => {
@@ -15,6 +37,7 @@ test('Spotify clears a stale login error when the connection changes', () => {
     location:{search:''}, URLSearchParams, setInterval() {}
   });
   vm.runInContext(script('../ui/sliders.js'), context);
+  vm.runInContext(script('../ui/i18n.js'), context);
   vm.runInContext(script('../ui/bridge.js'), context);
   const render = (status, message, detail) => {
     context.data = {connections:{spotify:{status, message}}, spotify_status:detail};
@@ -51,6 +74,50 @@ test('VK only follows another song after confirming the requested one', () => {
   assert.equal(next.playing,true);
   context.VK_INPUT = [{...request, generation:8}, null];
   assert.equal(read().title, undefined);
+});
+
+test('VK holds an unexpected autoplay before audio starts and releases only the requested track', () => {
+  class Media extends EventTarget {
+    play() { this.mutedAtStart = this.muted; this.paused = false; }
+  }
+  class Audio extends Media {
+    currentTime = 0;
+    volume = .34;
+    muted = false;
+  }
+  const session = {metadata:{title:'Second',artist:'A'}, setActionHandler(){}, setPositionState(){}};
+  const window = {};
+  window.top = window;
+  const context = vm.createContext({
+    window, navigator:{mediaSession:session}, location:{hostname:'vk.com'},
+    HTMLMediaElement:Media, HTMLAudioElement:Audio, performance:{now:()=>4000},
+    document:{querySelectorAll:()=>[], body:{innerText:''}},
+    VK_INPUT:[{title:'Second', artist:'A', generation:2, volume:34, ordered:true},null]
+  });
+  vm.runInContext(script('../src/vk_session.js'), context);
+  const read = () => vm.runInContext(script('../src/vk_play.js'), context);
+  const audio = new Audio();
+  audio.play();
+  window.astraMedia.generation = 2;
+  assert.equal(read().title, 'Second');
+  audio.dispatchEvent(new Event('loadstart'));
+  assert.equal(audio.muted, true);
+  session.metadata = {title:'First',artist:'A'};
+  audio.play();
+  assert.equal(audio.mutedAtStart, true);
+  assert.equal(read().ended, true);
+  assert.equal(audio.muted, true);
+  const replacement = new Audio();
+  replacement.play();
+  assert.equal(replacement.mutedAtStart, true);
+  context.VK_INPUT = [{title:'Third', artist:'A', generation:3, volume:34, ordered:true},null];
+  window.astraMedia.generation = 3;
+  assert.equal(read().title, undefined);
+  assert.equal(replacement.muted, true);
+  session.metadata = {title:'Third',artist:'A'};
+  assert.equal(read().title, 'Third');
+  assert.equal(replacement.muted, false);
+  assert.equal(replacement.volume, .34);
 });
 
 test('VK keeps the latest volume when an audio device change replaces the media element', () => {

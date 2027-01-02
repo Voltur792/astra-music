@@ -1850,6 +1850,18 @@ impl Player {
         let args: serde_json::Value =
             serde_json::from_str(params).map_err(|e| ToolError::BadArguments(e.to_string()))?;
         match method {
+            "music_ui_language" => {
+                let language = match tokio::time::timeout(
+                    Duration::from_secs(1),
+                    ctx.host().get_daemon_info(),
+                )
+                .await
+                {
+                    Ok(Ok(info)) => info.language,
+                    _ => String::new(),
+                };
+                return Ok(json!({"language": language}).to_string());
+            }
             "music_screen_color" => return Ok(crate::screen_color::request(&args).to_string()),
             "music_search" | "music_playlists" | "music_playlist"
                 if args["service"] == "spotify" =>

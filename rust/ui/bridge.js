@@ -22,7 +22,7 @@ function renderConnections() {
   for (const id of providers) {
     const data = states[id] || {};
     const status = data.status || (data.ready ? 'ready' : 'checking');
-    const message = data.message || labels[status] || status;
+    const message = tr(data.message || labels[status] || status);
     const state = element(id + 'State');
     if (state.textContent !== message) state.textContent = message;
     state.dataset.state = status;
@@ -47,7 +47,7 @@ function renderConnections() {
   const hidden = element('spotifyHidden');
   if (!hidden.disabled) hidden.checked = session.spotify_hidden !== false;
   const status = element('spotifyMessage');
-  const detail = session.spotify_status || '';
+  const detail = tr(session.spotify_status || '');
   const text = detail === element('spotifyState').textContent ? '' : detail;
   if (status.textContent !== text) status.textContent = text;
 }
@@ -103,17 +103,17 @@ function render(data) {
     if (session.local_revision !== localRevision) loadLocalTracks();
   }
   const error = session.open_error || session.remote_error || (performance.now() < errorUntil ? actionError : '');
-  element('error').textContent = error || (session.loading ? 'Загрузка трека…' : '');
+  element('error').textContent = tr(error || (session.loading ? 'Загрузка трека…' : ''));
   element('error').hidden = !error && !session.loading;
   const cover = session.artwork || 'icon.png';
   if (element('cover').getAttribute('src') !== cover) element('cover').src = cover;
   const controls = session.controls || [];
-  element('title').textContent = session.title || 'Музыка';
+  element('title').textContent = session.title || tr('Музыка');
   element('artist').textContent = session.artist || 'Astra Music';
   element('duration').textContent = clock(session.duration);
   const playing = session.status === 'playing' || session.status === 'buffering';
   element('toggleIcon').setAttribute('d', playing ? 'M5 4h5v16H5zm9 0h5v16h-5z' : 'M6 4v16l13-8z');
-  element('toggle').ariaLabel = playing ? 'Пауза' : 'Воспроизвести';
+  element('toggle').ariaLabel = tr(playing ? 'Пауза' : 'Воспроизвести');
   element('toggle').disabled = !session.session_key && !session.resume;
   element('stop').disabled = !session.session_key;
   element('like').hidden = !controls.includes('like');
@@ -239,8 +239,13 @@ const refresh = async () => {
   await call('music_playback_state');
   refreshing = false;
 };
-refresh();
-setInterval(refresh, 500);
+const languageReady = backend('music_ui_language')
+  .catch(() => ({language: 'ru'}))
+  .then(({language}) => localizePlayer(language));
+languageReady.then(() => {
+  refresh();
+  setInterval(refresh, 500);
+});
 
 function play(kind, id = '') {
   if (service === 'spotify' && kind === 'mix') {
@@ -258,7 +263,7 @@ async function loadLocalTracks() {
     const data = await backend('music_local_tracks');
     if (request !== browseId || revision !== localRevision) return;
     showResults(data);
-    if (!data.tracks.length) element('status').textContent = 'Выберите файлы или папку с музыкой.';
+    if (!data.tracks.length) element('status').textContent = tr('Выберите файлы или папку с музыкой.');
   } catch (error) {
     if (request === browseId) showError(error);
   }
@@ -270,7 +275,7 @@ function showResults(data) {
   element('moreStations').hidden = !data.has_more;
   results.replaceChildren();
   if (data.stations) {
-    element('status').textContent = data.stations.length ? '' : 'Нет радиостанций';
+    element('status').textContent = data.stations.length ? '' : tr('Нет радиостанций');
     for (const station of data.stations) {
       const line = document.createElement('section');
       const playStation = document.createElement('button');
@@ -278,14 +283,14 @@ function showResults(data) {
       playStation.textContent = [station.name, station.country].filter(Boolean).join(' · ');
       playStation.onclick = () => call('music_radio_play', station);
       const favorite = document.createElement('button');
-      favorite.textContent = data.saved ? 'Убрать' : 'Сохранить';
-      favorite.title = data.saved ? 'Убрать из избранного' : 'В избранное';
+      favorite.textContent = data.saved ? tr('Убрать') : tr('Сохранить');
+      favorite.title = data.saved ? tr('Убрать из избранного') : tr('В избранное');
       favorite.onclick = async () => {
         let saved;
         try { saved = await backend('music_stations_saved', {station, remove: !!data.saved}); }
         catch (error) { showError(error); return; }
         if (data.saved) showResults({...saved, saved: true});
-        else { favorite.textContent = 'Сохранено'; favorite.disabled = true; }
+        else { favorite.textContent = tr('Сохранено'); favorite.disabled = true; }
       };
       line.append(playStation, favorite);
       results.append(line);
@@ -293,9 +298,9 @@ function showResults(data) {
     return;
   }
   const rows = data?.tracks || data?.playlists || [];
-  element('status').textContent = rows.length ? '' : 'Ничего не найдено';
+  element('status').textContent = rows.length ? '' : tr('Ничего не найдено');
   element('playAll').hidden = (!data?.playlist && !data?.mine) || !rows.length;
-  element('playAll').textContent = data.mine ? 'Слушать мои треки' : 'Слушать плейлист';
+  element('playAll').textContent = data.mine ? tr('Слушать мои треки') : tr('Слушать плейлист');
   element('playAll').onclick = () => data.mine ? play('mine') : play('playlist', data.playlist);
   let visible = 0;
   const appendRows = () => {
@@ -307,7 +312,7 @@ function showResults(data) {
       const name = document.createElement('strong');
       const artist = document.createElement('small');
       name.textContent = row.title;
-      artist.textContent = row.artist || (row.count === undefined ? element(service).textContent : 'Треков: ' + row.count);
+      artist.textContent = row.artist || (row.count === undefined ? element(service).textContent : tr('Треков:') + ' ' + row.count);
       details.append(name, artist);
       if (row.art) {
         const art = document.createElement('img');
@@ -317,8 +322,8 @@ function showResults(data) {
         button.append(art);
       }
       button.append(details);
-      button.setAttribute('aria-label', (data.tracks ? 'Слушать ' : 'Открыть ') + row.title + ' ' + (row.artist || ''));
-      if (service === 'vk' && data.tracks) button.title = 'Слушать в Astra';
+      button.setAttribute('aria-label', (data.tracks ? tr('Слушать') + ' ' : tr('Открыть') + ' ') + row.title + ' ' + (row.artist || ''));
+      if (service === 'vk' && data.tracks) button.title = tr('Слушать в Astra');
       button.onclick = () => service === 'local'
         ? call('music_local_play', {id: row.id, revision: data.revision})
         : data.tracks ? play('track', row.id) : browse('music_playlist', row.id);
@@ -337,7 +342,7 @@ async function browse(method, query = '', filters = {}) {
   element('moreTracks').hidden = true;
   let shown = 0;
   element('moreStations').hidden = true;
-  element('status').textContent = 'Загрузка…';
+  element('status').textContent = tr('Загрузка…');
   element('results').replaceChildren();
   element('playAll').hidden = true;
   try {
@@ -355,7 +360,7 @@ async function browse(method, query = '', filters = {}) {
         }
       }
       if (data.results?.mine && shown) {
-        element('status').textContent = data.loading ? 'Загружаю остальные треки…' : '';
+        element('status').textContent = data.loading ? tr('Загружаю остальные треки…') : '';
         if (!data.loading) return;
       }
       if (!data.loading) {
@@ -409,7 +414,7 @@ if (new URLSearchParams(location.search).has('library')) {
     if (event.submitter !== element('saveStation')) return call('music_radio_play', station);
     try {
       await backend('music_stations_saved', {station});
-      element('status').textContent = 'Станция сохранена в избранном';
+      element('status').textContent = tr('Станция сохранена в избранном');
     } catch (error) { showError(error); }
   };
   element('playlists').onclick = async () => {
@@ -500,17 +505,17 @@ if (new URLSearchParams(location.search).has('library')) {
       element('moreStations').hidden = true;
       element('moreTracks').hidden = true;
       element('query').required = !radio;
-      element('playlists').textContent = radio ? 'Избранное' : 'Мои плейлисты';
+      element('playlists').textContent = radio ? tr('Избранное') : tr('Мои плейлисты');
       for (const source of sources) element(source).setAttribute('aria-pressed', source === service);
       element('mine').hidden = !vk;
-      element('wave').textContent = spotify ? 'Персональный микс' : 'Моя волна';
+      element('wave').textContent = spotify ? tr('Персональный микс') : tr('Моя волна');
       renderConnections();
       element('wave').hidden = vk || radio;
-      element('query').setAttribute('aria-label', spotify ? 'Поиск в Spotify' : vk ? 'Поиск в VK Музыке' : 'Поиск в Яндекс Музыке');
-      element('query').placeholder = vk || spotify ? 'Трек или исполнитель' : 'Трек, исполнитель или ссылка на плейлист';
+      element('query').setAttribute('aria-label', spotify ? tr('Поиск в Spotify') : vk ? tr('Поиск в VK Музыке') : tr('Поиск в Яндекс Музыке'));
+      element('query').placeholder = vk || spotify ? tr('Трек или исполнитель') : tr('Трек, исполнитель или ссылка на плейлист');
       if (radio) {
-        element('query').placeholder = 'Название радиостанции';
-        element('query').setAttribute('aria-label', 'Поиск радиостанций');
+        element('query').placeholder = tr('Название радиостанции');
+        element('query').setAttribute('aria-label', tr('Поиск радиостанций'));
       }
       element('results').replaceChildren();
       element('playAll').hidden = true;

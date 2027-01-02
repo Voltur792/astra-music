@@ -25,9 +25,9 @@ async function setupSettings() {
     link.select();
     try {
       await navigator.clipboard.writeText(link.value);
-      element('copyLink').textContent = 'Скопировано';
+      element('copyLink').textContent = tr('Скопировано');
     } catch {
-      element('copyLink').textContent = 'Нажмите Ctrl+C';
+      element('copyLink').textContent = tr('Нажмите Ctrl+C');
     }
   };
   element('tokenForm').onsubmit = async event => {
@@ -143,11 +143,11 @@ async function setupSettings() {
   };
   let cancelCapture;
   const keyName = item => {
-    if (!item) return 'Назначить';
+    if (!item) return tr('Назначить');
     const names = [2,1,4,8].map((flag,i) => item.modifiers & flag ? ['Ctrl','Alt','Shift','Win'][i] : '').filter(Boolean);
     const vk = item.vk;
     const arrows = {37:'←', 38:'↑', 39:'→', 40:'↓'};
-    names.push(arrows[vk] || (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : 'Клавиша ' + vk));
+    names.push(arrows[vk] || (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : tr('Клавиша') + ' ' + vk));
     return names.join(' + ');
   };
   for (const [action, label] of Object.entries(keyLabels)) {
@@ -156,10 +156,10 @@ async function setupSettings() {
     const reset = document.createElement('button');
     const showBinding = () => {
       key.textContent = keyName(keys[action]);
-      key.setAttribute('aria-label', label + ' · ' + key.textContent);
+      key.setAttribute('aria-label', tr(label) + ' · ' + key.textContent);
     };
     showBinding();
-    reset.textContent = 'Сбросить';
+    reset.textContent = tr('Сбросить');
     const save = async item => {
       await saveKeys({[action]:item});
       showBinding();
@@ -167,7 +167,7 @@ async function setupSettings() {
     reset.onclick = () => {cancelCapture?.();save(null);};
     key.onclick = () => {
       if (cancelCapture) {cancelCapture();return;}
-      key.textContent = 'Нажмите клавиши · Esc отменяет';
+      key.textContent = tr('Нажмите клавиши · Esc отменяет');
       const read = event => {
         event.preventDefault();
         event.stopPropagation();
@@ -187,8 +187,8 @@ async function setupSettings() {
       document.addEventListener('keydown',read,true);
     };
     const caption = document.createElement('span');
-    caption.textContent = label;
-    reset.setAttribute('aria-label', 'Сбросить · ' + label);
+    caption.textContent = tr(label);
+    reset.setAttribute('aria-label', tr('Сбросить') + ' · ' + label);
     row.append(caption,key,reset);
     element('hotkeyList').append(row);
   }
@@ -208,7 +208,7 @@ async function setupSettings() {
   const settings = visual.settings || {};
   settings.customizations ||= {};
   const style = element('style');
-  for (const [id, text] of MusicSpectrum.STYLES) style.add(new Option(text, id));
+  for (const [id, text] of MusicSpectrum.STYLES) style.add(new Option(tr(text), id));
   style.value = settings.style || 'waves';
   element('visualMode').value = settings.mode || 'music';
   element('visualWidget').checked = !!settings.widget;
@@ -217,7 +217,7 @@ async function setupSettings() {
     thickness:'Толщина', blur:'Мягкость', speed:'Скорость', density:'Плотность'};
   for (const [key, [min, max]] of Object.entries(MusicSpectrum.RANGES)) {
     const label = document.createElement('label');
-    label.textContent = labels[key];
+    label.textContent = tr(labels[key]);
     const input = document.createElement('input');
     Object.assign(input, {id:key, type:'range', min, max, step:0.05});
     label.append(input);
@@ -227,7 +227,7 @@ async function setupSettings() {
   function showPalette() {
     const palette = element('palette').value;
     element('paletteColors').hidden = palette === 'original';
-    element('firstColor').firstChild.textContent = palette === 'single' ? 'Цвет ' : 'Первый цвет ';
+    element('firstColor').firstChild.textContent = tr(palette === 'single' ? 'Цвет' : 'Первый цвет') + ' ';
     element('secondColor').closest('.colorField').hidden = palette !== 'gradient';
   }
   function display() {
@@ -249,4 +249,4 @@ async function setupSettings() {
     call('music_visualizer_set', {settings});
   };
 }
-setupSettings();
+languageReady.then(setupSettings);

@@ -4,6 +4,7 @@
   const [request, command] = VK_INPUT;
   const state = window.astraMedia;
   if (!state) return null;
+  state.ordered = !!request.ordered;
   const session = navigator.mediaSession;
   const normalize = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const matches = () => normalize(session.metadata?.title) === normalize(request.title)
@@ -37,6 +38,14 @@
     return { generation: request.generation, navigate: !!request.reuse, phase: 'metadata' };
   }
   const changed = started && state.accepted === request.generation && !matches();
+  if (changed && state.ordered && metadata?.title) {
+    const audio = state.audio?.deref();
+    if (audio) {
+      audio.muted = true;
+      state.held = state.audio;
+    }
+    return { generation: request.generation, ended: true };
+  }
   if (started && state.accepted === request.generation && previousAudio?.ended && !changed) {
     return { generation: request.generation, ended: true };
   }
@@ -74,6 +83,10 @@
   }
   state.accepted = request.generation;
   const audio = state.audio?.deref();
+  if (audio && state.held?.deref() === audio && !window.astraVoiceLease) {
+    audio.muted = false;
+    state.held = null;
+  }
   if (request.voice && audio && window.astraVoiceLease === request.voice) {
     audio.muted = true;
     if (state.voiceSource !== audio && !audio.paused && !audio.ended) {
@@ -88,7 +101,7 @@
   }
   if (action === 'volume' && audio) {
     state.volume = command.value;
-    audio.muted = false;
+    if (!window.astraVoiceLease) audio.muted = false;
   } else if (action === 'seek' && audio) {
     const duration = Number.isFinite(audio.duration) ? audio.duration : request.duration;
     const seekTime = Math.min(command.value, duration);

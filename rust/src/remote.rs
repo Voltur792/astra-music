@@ -105,7 +105,7 @@ pub(crate) struct RemoteState {
     pub spotify_browse_id: Option<u64>,
     pub spotify_login: bool,
     pub spotify_status: String,
-    vk_window: Option<std::process::ChildStdin>,
+    vk_window: Option<Box<dyn std::io::Write + Send>>,
     vk_process: u64,
     vk_playback: Option<VkPlayback>,
     vk_generation: u64,
@@ -126,6 +126,8 @@ pub(crate) struct RemoteState {
 struct VkPlayback {
     tracks: Vec<Track>,
     index: usize,
+    // A selection in Astra's queue fixes the order even when VK has its own mix.
+    ordered: bool,
     revision: Option<u64>,
     last_position: Option<f64>,
     playing: bool,
@@ -136,9 +138,11 @@ struct VkPlayback {
 }
 
 impl VkPlayback {
-    fn follow_site(&mut self, value: &Value) {
+    // Returns true when the site started a different song and Astra must
+    // select the next queued item explicitly.
+    fn follow_site(&mut self, value: &Value) -> bool {
         let Some(title) = value["title"].as_str().filter(|s| !s.trim().is_empty()) else {
-            return;
+            return false;
         };
         let artist = value["artist"].as_str().unwrap_or_default();
         let normalize = |s: &str| {
@@ -154,7 +158,10 @@ impl VkPlayback {
                 && (artist_key.is_empty() || normalize(&track.artist) == artist_key)
         };
         if matches(&self.tracks[self.index]) {
-            return;
+            return false;
+        }
+        if self.ordered && !self.tracks.get(self.index + 1).is_some_and(matches) {
+            return true;
         }
         let index = (self.index + 1..self.tracks.len())
             .chain(0..self.index)
@@ -185,6 +192,7 @@ impl VkPlayback {
         self.pending_volume = None;
         self.last_position = None;
         self.last_update = std::time::Instant::now();
+        false
     }
 
     // The WebView reports on a separate timer. A sample already in flight
@@ -403,8 +411,36 @@ impl Player {
         kind: &str,
         id: &str,
     ) -> Result<u64, String> {
-        let track = tracks.get(index).ok_or("Нет треков VK")?;
         let url = crate::vk::site_url(kind, id, &tracks)?;
+        self.launch_vk(state, tracks, index, url, false)
+    }
+
+    fn play_vk_item(
+        &self,
+        state: &mut RemoteState,
+        index: usize,
+        ordered: bool,
+    ) -> Result<u64, String> {
+        let tracks = state
+            .vk_playback
+            .as_ref()
+            .ok_or("Сеанс VK завершён")?
+            .tracks
+            .clone();
+        let id = tracks.get(index).ok_or("Трек не найден")?.item().item_ref;
+        let url = crate::vk::site_url("track", &id, &tracks)?;
+        self.launch_vk(state, tracks, index, url, ordered)
+    }
+
+    fn launch_vk(
+        &self,
+        state: &mut RemoteState,
+        tracks: Vec<Track>,
+        index: usize,
+        url: String,
+        ordered: bool,
+    ) -> Result<u64, String> {
+        let track = tracks.get(index).ok_or("Нет треков VK")?;
         let search = crate::vk::search_url(track);
         let mut fallback = Vec::new();
         if search != url {
@@ -416,7 +452,9 @@ impl Player {
         let generation = state.vk_generation + 1;
         let volume = state.vk_playback.as_ref().and_then(|p| p.volume);
         let direction = state.vk_playback.as_ref().and_then(|p| {
-            if p.revision.is_none() || p.tracks.get(index)?.item().item_ref != track.item().item_ref
+            if ordered
+                || p.revision.is_none()
+                || p.tracks.get(index)?.item().item_ref != track.item().item_ref
             {
                 return None;
             }
@@ -428,7 +466,7 @@ impl Player {
         });
         let request = json!({
             "url":url, "fallback":fallback, "direction":direction, "track":track.item().item_ref, "title":track.title, "artist":track.artist,
-            "generation":generation, "volume":volume, "duration":track.duration_seconds,
+            "generation":generation, "volume":volume, "duration":track.duration_seconds, "ordered":ordered,
             "voice":state.vk_voice.as_ref().and_then(|weak| weak.upgrade()).map(|lease|lease.id.clone())
         });
         self.send_vk(state, &request)?;
@@ -444,6 +482,7 @@ impl Player {
         state.vk_playback = Some(VkPlayback {
             tracks,
             index,
+            ordered,
             revision: None,
             last_position: None,
             playing: false,
@@ -482,7 +521,7 @@ impl Player {
                     .map_err(|_| "Не удалось запустить VK Музыку")?;
             let mut input = child.stdin.take().ok_or("Не удалось запустить VK Музыку")?;
             writeln!(input, "{request}").map_err(|_| "Не удалось запустить VK Музыку")?;
-            state.vk_window = Some(input);
+            state.vk_window = Some(Box::new(input));
             state.vk_process += 1;
             let process = state.vk_process;
             let player = self.clone();
@@ -552,28 +591,22 @@ impl Player {
         let Some(playback) = vk_playback.as_mut() else {
             return;
         };
-        if playback.revision.is_some() && value["ended"] == true {
+        let playing = value["playing"] == true;
+        let previous = playback.revision;
+        let advance = previous.is_some()
+            && (value["ended"] == true || (playing && playback.follow_site(value)));
+        if advance {
             let index = playback.index + 1;
-            let tracks = playback.tracks.clone();
-            if let Some(track) = tracks.get(index) {
-                let id = track.item().item_ref;
-                if self
-                    .start_vk(&mut state, tracks, index, "track", &id)
-                    .is_ok()
-                {
-                    return;
-                }
+            let ordered = playback.ordered;
+            if index >= playback.tracks.len() {
+                self.end_vk(&mut state, "VK подключён");
+            } else if let Err(error) = self.play_vk_item(&mut state, index, ordered) {
+                self.end_vk(&mut state, &error);
             }
-            self.end_vk(&mut state, "VK подключён");
             return;
         }
-        let playing = value["playing"] == true;
-        if playing && playback.revision.is_some() {
-            let previous = playback.revision;
-            playback.follow_site(value);
-            if playback.revision.is_none() {
-                *vk_switch_from = previous;
-            }
+        if previous.is_some() && playback.revision.is_none() {
+            *vk_switch_from = previous;
         }
         let position = value["position"]
             .as_f64()
@@ -701,15 +734,12 @@ impl Player {
 
     pub(crate) fn vk_jump(&self, revision: u64, index: usize) -> Result<(), String> {
         let mut state = self.remote.lock().unwrap();
-        let tracks = state
+        state
             .vk_playback
             .as_ref()
             .filter(|p| p.revision == Some(revision))
-            .ok_or("Сеанс VK завершён")?
-            .tracks
-            .clone();
-        let id = tracks.get(index).ok_or("Трек не найден")?.item().item_ref;
-        self.start_vk(&mut state, tracks, index, "track", &id)?;
+            .ok_or("Сеанс VK завершён")?;
+        self.play_vk_item(&mut state, index, true)?;
         Ok(())
     }
 
@@ -733,13 +763,8 @@ impl Player {
             } else {
                 playback.index.saturating_sub(1)
             };
-            let tracks = playback.tracks.clone();
-            let id = tracks
-                .get(index)
-                .ok_or_else(|| unavailable("Нет следующего трека"))?
-                .item()
-                .item_ref;
-            self.start_vk(&mut state, tracks, index, "track", &id)
+            let ordered = playback.ordered;
+            self.play_vk_item(&mut state, index, ordered)
                 .map_err(|e| unavailable(&e))?;
         } else {
             let value = match action {
@@ -915,6 +940,81 @@ mod tests {
     use astra_plugin_sdk::testing::Harness;
 
     #[tokio::test]
+    async fn vk_queue_selection_keeps_astras_order_when_the_site_plays_another_song() {
+        let (player, _) = Player::new();
+        let host = Harness::new(player.clone()).start().await.unwrap();
+        let tracks: Vec<Track> = ["First", "Second", "Third", "Fourth"]
+            .iter()
+            .enumerate()
+            .map(|(index, title)| {
+                serde_json::from_value(json!({
+                    "service":"vk","track_id":index.to_string(),"title":title,
+                    "artist":"Artist","duration_seconds":120.0,"context_id":"mine"
+                }))
+                .unwrap()
+            })
+            .collect();
+        {
+            let mut state = player.remote.lock().unwrap();
+            state.vk_window = Some(Box::new(std::io::sink()));
+            player.start_vk(&mut state, tracks, 0, "mine", "").unwrap();
+        }
+        let sample = |generation, title, position| {
+            player.vk_update(
+                0,
+                &json!({
+                    "generation":generation,"title":title,"artist":"Artist",
+                    "position":position,"playing":true,"volume":34
+                }),
+            );
+        };
+        let confirm = |generation, title| {
+            sample(generation, title, 0.1);
+            sample(generation, title, 0.6);
+            host.music_snapshot().unwrap().sessions.remove(0)
+        };
+        let first = confirm(1, "First");
+        host.ui_call(
+            "music_queue_play",
+            json!({"session_key":first.session_key,"index":1}),
+        )
+        .await
+        .unwrap();
+        let second = confirm(2, "Second");
+        assert_eq!(second.title, "Second");
+        sample(2, "Second", 119.7);
+        sample(2, "First", 0.1);
+        sample(2, "Outside the queue", 0.5);
+        let third = confirm(3, "Third");
+        assert_eq!(third.title, "Third");
+        let queue: Value =
+            serde_json::from_str(&host.ui_call("music_queue", json!({})).await.unwrap()).unwrap();
+        assert_eq!(queue["index"], 2);
+        assert_eq!(queue["items"].as_array().unwrap().len(), 4);
+        host.ui_call(
+            "music_playback_control",
+            json!({"session_key":third.session_key,"action":"next"}),
+        )
+        .await
+        .unwrap();
+        let fourth = confirm(4, "Fourth");
+        assert_eq!(fourth.title, "Fourth");
+        host.ui_call(
+            "music_playback_control",
+            json!({"session_key":fourth.session_key,"action":"previous"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(confirm(5, "Third").title, "Third");
+        sample(5, "Fourth", 0.1);
+        sample(5, "Fourth", 0.6);
+        assert_eq!(host.music_snapshot().unwrap().sessions[0].title, "Fourth");
+        player.vk_update(0, &json!({"generation":5,"ended":true}));
+        assert!(host.music_snapshot().unwrap().sessions.is_empty());
+        host.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn vk_controls_publish_confirmed_changes_while_paused() {
         let (player, _) = Player::new();
         let host = Harness::new(player.clone()).start().await.unwrap();
@@ -925,6 +1025,7 @@ mod tests {
         player.remote.lock().unwrap().vk_playback = Some(VkPlayback {
             tracks: vec![track],
             index: 0,
+            ordered: false,
             revision: None,
             last_position: None,
             playing: false,

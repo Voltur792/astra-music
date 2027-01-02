@@ -1,6 +1,42 @@
 {
   "locales": {
+    "de": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "es": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "fr": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "ja": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "kk": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "ko": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "pt": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
     "ru": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "uk": {
+      "listing.description": "831939706746",
+      "listing.name": "ed77b4642764"
+    },
+    "zh": {
       "listing.description": "831939706746",
       "listing.name": "ed77b4642764"
     }

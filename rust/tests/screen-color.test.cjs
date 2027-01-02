@@ -23,7 +23,7 @@ function picker(window, backend) {
   };
   window.addEventListener = () => {};
   vm.runInNewContext(source + '\nsetupScreenColors();', {
-    window, document, backend, Event, setTimeout: resolve => resolve()
+    window, document, backend, Event, tr: text => text, setTimeout: resolve => resolve()
   });
   return {input, button, events, notice};
 }

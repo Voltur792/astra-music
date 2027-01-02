@@ -31,8 +31,8 @@ function setupScreenColors() {
     field.className = 'colorField';
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = 'Пипетка';
-    button.setAttribute('aria-label', 'Выбрать цвет с экрана · ' + label.textContent.trim());
+    button.textContent = tr('Пипетка');
+    button.setAttribute('aria-label', tr('Выбрать цвет с экрана') + ' · ' + label.textContent.trim());
     label.before(field);
     field.append(label, button);
     buttons.push(button);
@@ -41,21 +41,21 @@ function setupScreenColors() {
       if (active) return;
       active = {};
       for (const item of buttons) item.disabled = true;
-      notice.textContent = 'Выберите цвет на экране. Esc — отмена.';
+      notice.textContent = tr('Выберите цвет на экране. Esc — отмена.');
       try {
         const color = await pickScreenColor(input, active);
         if (!color || input.matches(':disabled') || input.closest('[hidden]')) {
-          notice.textContent = 'Выбор отменён.';
+          notice.textContent = tr('Выбор отменён.');
           return;
         }
-        if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Некорректный цвет.');
+        if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error(tr('Некорректный цвет.'));
         input.value = color;
         input.dispatchEvent(new Event('input', {bubbles:true}));
         input.dispatchEvent(new Event('change', {bubbles:true}));
         notice.textContent = '';
       } catch (error) {
         cancel();
-        notice.textContent = error.message || 'Не удалось выбрать цвет.';
+        notice.textContent = error.message || tr('Не удалось выбрать цвет.');
       } finally {
         active = null;
         for (const item of buttons) item.disabled = false;
