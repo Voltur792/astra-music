@@ -4,6 +4,31 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const script = path => fs.readFileSync(require.resolve(path), 'utf8');
 
+test('Spotify clears a stale login error when the connection changes', () => {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, {dataset:{}, setAttribute() {}});
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    document:{hidden:true, getElementById:get, querySelector:get, querySelectorAll:()=>[]},
+    location:{search:''}, URLSearchParams, setInterval() {}
+  });
+  vm.runInContext(script('../ui/sliders.js'), context);
+  vm.runInContext(script('../ui/bridge.js'), context);
+  const render = (status, message, detail) => {
+    context.data = {connections:{spotify:{status, message}}, spotify_status:detail};
+    vm.runInContext('session = data; renderConnections()', context);
+  };
+  render('error', 'Ошибка подключения', 'Закройте окно входа Spotify');
+  assert.equal(get('spotifyMessage').textContent, 'Закройте окно входа Spotify');
+  render('checking', 'Проверяем подключение…', '');
+  assert.equal(get('spotifyMessage').textContent, '');
+  render('ready', 'Подключено', '');
+  assert.equal(get('spotifyState').textContent, 'Подключено');
+  assert.equal(get('spotifyMessage').textContent, '');
+});
+
 test('VK only follows another song after confirming the requested one', () => {
   const request = {title:'First', artist:'A', generation:7, track:'1_2', volume:50};
   const audio = {currentTime:0, paused:false, ended:false, duration:180, volume:.5};
@@ -26,6 +51,26 @@ test('VK only follows another song after confirming the requested one', () => {
   assert.equal(next.playing,true);
   context.VK_INPUT = [{...request, generation:8}, null];
   assert.equal(read().title, undefined);
+});
+
+test('VK keeps the latest volume when an audio device change replaces the media element', () => {
+  const request = {title:'Song', artist:'A', generation:7, volume:50};
+  const audio = {currentTime:1, paused:false, ended:false, duration:180, volume:.5};
+  const state = {generation:7, accepted:7, handlers:new Map(), audio:new WeakRef(audio)};
+  const context = {
+    window:{astraMedia:state}, navigator:{mediaSession:{metadata:{title:'Song',artist:'A'}}},
+    document:{querySelectorAll:()=>[], body:{innerText:''}},
+    VK_INPUT:[request,{action:'volume',value:32}]
+  };
+  const read = () => vm.runInNewContext(script('../src/vk_play.js'), context);
+  assert.equal(read().volume,32);
+  context.VK_INPUT = [request,null];
+  for (let i=0; i<6; i++) {
+    const replacement = {...audio,volume:1};
+    state.audio = new WeakRef(replacement);
+    assert.equal(read().volume,32);
+    assert.equal(replacement.volume,.32);
+  }
 });
 
 test('VK accepts a unique matching copy and refuses ambiguous search results', () => {

@@ -301,6 +301,11 @@ pub fn site() -> anyhow::Result<()> {
                         navigation = Instant::now();
                         actions.clear();
                     } else {
+                        // A replacement media element must inherit the latest level,
+                        // including after a page reload or a change of audio device.
+                        if message["action"] == "volume" {
+                            request["volume"] = message["value"].clone();
+                        }
                         actions.push_back(message);
                     }
                 }

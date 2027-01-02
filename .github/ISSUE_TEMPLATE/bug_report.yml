@@ -46,6 +46,15 @@ body:
     attributes:
       label: Версия Astra
 
+  - type: input
+    id: astra-distribution
+    attributes:
+      label: Как установлена Astra?
+      description: Укажите Steam или обычную версию. Если поле заполнено автоматически, проверьте значение. Если не знаете, укажите «Не знаю».
+      placeholder: Steam или обычная версия
+    validations:
+      required: true
+
   - type: upload
     id: logs
     attributes:

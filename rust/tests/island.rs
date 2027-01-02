@@ -21,6 +21,40 @@ fn playback(service: &str, title: &str) -> Playback {
 }
 
 #[tokio::test]
+async fn speech_keeps_the_selected_volume_visible_and_restores_the_latest_choice() {
+    let (player, mut commands) = Player::new();
+    let host = Harness::new(player.clone()).start().await.unwrap();
+    let mut song = playback("yandex", "Тест");
+    song.controls.push("volume".into());
+    let revision = player.start(song, None);
+    player.report(revision, State::Playing, 19.0);
+    for (previous, current) in [("ready", "listening"), ("listening", "processing")] {
+        let event = json!({"previous":previous,"current":current}).to_string();
+        host.event("state_changed", &event).await;
+        assert!(commands.try_recv().is_err());
+    }
+    let worker = tokio::spawn(async move {
+        for expected in ["10", "10", "18", "26", "34", "42", "50"] {
+            let command = commands.recv().await.unwrap();
+            assert_eq!(command.request.value, expected);
+            command.reply.send(Ok(())).unwrap();
+        }
+    });
+    host.event("tts_started", "{}").await;
+    assert_eq!(host.music_snapshot().unwrap().sessions[0].volume_percent, 70);
+    host.execute_action("music_volume_5", json!({})).await.unwrap();
+    let state = host.ui_call("music_playback_state", json!({})).await.unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&state).unwrap()["volume"], 50);
+    host.event("state_changed", r#"{"previous":"ready","current":"speaking"}"#).await;
+    host.event("tts_completed", "{}").await;
+    host.event("state_changed", r#"{"previous":"speaking","current":"ready"}"#).await;
+    host.event("tts_started", "{}").await;
+    host.event("tts_completed", "{}").await;
+    worker.await.unwrap();
+    host.shutdown().await;
+}
+
+#[tokio::test]
 async fn voice_controls_and_actions_use_the_active_session() {
     let (player, mut commands) = Player::new();
     let host = Harness::new(player.clone()).start().await.unwrap();

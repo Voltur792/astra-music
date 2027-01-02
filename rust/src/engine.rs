@@ -2,7 +2,14 @@ use crate::remote::{Prepared, Selection};
 use crate::yandex::Yandex;
 use crate::{Command, Playback, Player, Service, State, Track};
 use astra_plugin_sdk::prelude::*;
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use rodio::{Decoder, Sink, Source};
+#[cfg(not(windows))]
+use rodio::{OutputStream, OutputStreamBuilder};
+#[cfg(windows)]
+#[path = "windows_output.rs"]
+mod windows_output;
+#[cfg(windows)]
+use windows_output::OutputStream;
 use std::{fs::File, path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
 
@@ -358,12 +365,16 @@ impl Engine {
         source: impl Source + Send + 'static,
     ) -> Result<(), MusicRefusal> {
         let duration = playback_duration(&self.tracks[index], &source);
+        #[cfg(windows)]
+        let (output, sink) = OutputStream::open().map_err(unavailable)?;
+        #[cfg(not(windows))]
         if self.output.is_none() {
             self.output = Some(
                 OutputStreamBuilder::open_default_stream()
                     .map_err(|e| unavailable(e.to_string()))?,
             );
         }
+        #[cfg(not(windows))]
         let sink = Sink::connect_new(self.output.as_ref().unwrap().mixer());
         sink.pause();
         sink.set_volume(self.volume as f32 / 100.0);
@@ -409,6 +420,10 @@ impl Engine {
         );
         self.index = index;
         self.duration = duration;
+        #[cfg(windows)]
+        {
+            self.output = Some(output);
+        }
         self.sink = Some(sink);
         self.sink.as_ref().unwrap().play();
         Ok(())
@@ -571,9 +586,9 @@ impl Engine {
                     .map_err(|e| unavailable(e.to_string()))?;
             }
             "volume" => {
-                self.volume = volume_percent(value)?;
-                sink.set_volume(self.volume as f32 / 100.0);
-                self.player.update_volume(self.revision, self.volume);
+                let effective = volume_percent(value)?;
+                sink.set_volume(effective as f32 / 100.0);
+                self.volume = self.player.update_volume(self.revision, effective);
             }
             _ => return Err(unavailable("Команда недоступна")),
         }
@@ -615,6 +630,10 @@ impl Engine {
                 }
                 Err(mpsc::error::TryRecvError::Disconnected) => break,
                 Err(mpsc::error::TryRecvError::Empty) => {
+                    #[cfg(windows)]
+                    if let Some(output) = self.output.as_mut() {
+                        output.refresh();
+                    }
                     if self.sink.is_some() && {
                         let state = self.player.remote.lock().unwrap();
                         state.vk_active() || state.spotify_playing

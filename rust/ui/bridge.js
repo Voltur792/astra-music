@@ -39,7 +39,7 @@ function renderConnections() {
   const message = offline ? '' : element(service + 'State').textContent;
   if (element('vkStatus').textContent !== message) element('vkStatus').textContent = message;
   element('login').disabled = !!session.vk_login;
-  element('spotifyLogin').disabled = !!session.spotify_login;
+  element('spotifyLogin').disabled = !!session.spotify_login || !!session.spotify_closing;
   element('forgetVk').disabled = !!session.vk_login;
   for (const id of ['spotifyActivate', 'spotifyClose', 'forgetSpotify']) {
     element(id).disabled = !!session.spotify_login || !!session.spotify_closing;
@@ -48,8 +48,8 @@ function renderConnections() {
   if (!hidden.disabled) hidden.checked = session.spotify_hidden !== false;
   const status = element('spotifyMessage');
   const detail = session.spotify_status || '';
-  if (detail && detail !== element('spotifyState').textContent) status.textContent = detail;
-  else if (status.textContent === element('spotifyState').textContent) status.textContent = '';
+  const text = detail === element('spotifyState').textContent ? '' : detail;
+  if (status.textContent !== text) status.textContent = text;
 }
 
 function showPanel(panel) {
@@ -424,13 +424,11 @@ if (new URLSearchParams(location.search).has('library')) {
   element('login').onclick = () => call('music_vk_login');
   element('spotifyLogin').onclick = () => call('music_spotify_login');
   const spotifyAction = async (method, params = {}) => {
-    const message = element('spotifyMessage');
     try {
-      const result = await backend(method, params);
+      await backend(method, params);
       await refresh();
-      if (result.message && !session.spotify_status) message.textContent = result.message;
     } catch (error) {
-      message.textContent = error.message.replace(/^Plugin tool error:\s*/, '');
+      showError(new Error(error.message.replace(/^Plugin tool error:\s*/, '')));
     }
   };
   element('spotifyActivate').onclick = () => spotifyAction('music_spotify_activate');

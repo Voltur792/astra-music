@@ -68,6 +68,9 @@ impl Connections {
     pub(crate) fn disconnect_spotify(&mut self) {
         self.spotify.disconnected("Войдите в Spotify");
     }
+    pub(crate) fn close_spotify(&mut self) {
+        self.spotify.disconnected("Spotify закрыт");
+    }
     pub(crate) fn disconnect_vk(&mut self) {
         self.vk.disconnected("Войдите через VK");
     }
@@ -174,6 +177,7 @@ impl Player {
                 state.connections.spotify_confirmed();
                 return;
             }
+            state.spotify_status.clear();
             let saved = crate::yandex::data_dir()
                 .is_ok_and(|dir| dir.join("spotify-browser-profile/Default").is_dir());
             if !saved {

@@ -84,6 +84,23 @@ struct Current {
     ducked: Option<i32>,
     speaking: bool,
     announcing: bool,
+    duck_generation: u64,
+    duck_step: u8,
+}
+
+impl Current {
+    fn should_duck(&self) -> bool {
+        self.speaking
+    }
+
+    fn visible_session(&self) -> Option<MusicSession> {
+        let mut session = self.session.clone()?;
+        // Speech attenuation is temporary. Controls keep the user's chosen level.
+        if let Some(requested) = self.ducked {
+            session.volume_percent = requested;
+        }
+        Some(session)
+    }
 }
 
 #[derive(Clone)]
@@ -175,20 +192,22 @@ impl Player {
         self
     }
 
-    pub(crate) fn update_volume(&self, revision: u64, volume: i32) {
+    pub(crate) fn update_volume(&self, revision: u64, volume: i32) -> i32 {
         let mut current = self.current.lock().unwrap();
         if current.revision == revision
             && let Some(session) = current.session.as_mut()
         {
             session.volume_percent = volume;
             self.publish(&current);
+            return current.ducked.unwrap_or(volume);
         }
+        volume
     }
 
     fn publish(&self, current: &Current) {
         self.publisher.publish(
             current.service.iter().cloned(),
-            current.session.iter().cloned(),
+            current.visible_session(),
         );
     }
 
@@ -262,6 +281,7 @@ impl Player {
             matches!(track.service, Service::Yandex | Service::Vk).then(|| track.clone());
         current.revision += 1;
         current.ducked = None;
+        current.duck_step = 0;
         self.bands.lock().unwrap().clear();
         current.service = Some(MusicService {
             service_id: item.service_id.clone(),
@@ -560,8 +580,7 @@ impl Player {
             (
                 current.revision,
                 current
-                    .session
-                    .clone()
+                    .visible_session()
                     .ok_or_else(|| ToolError::Unavailable("Нет активного трека".into()))?,
             )
         };
@@ -758,28 +777,74 @@ impl Player {
             let Some(session) = current.session.clone() else {
                 return;
             };
-            let volume = if current.speaking || current.announcing {
-                if current.ducked.is_some()
-                    || session.status != "playing"
-                    || session.volume_percent <= 10
-                {
+            current.duck_generation += 1;
+            if !current.should_duck() {
+                if current.ducked.is_some() {
+                    let player = self.clone();
+                    let ctx = ctx.clone();
+                    let generation = current.duck_generation;
+                    let revision = current.revision;
+                    tokio::spawn(async move {
+                        player.restore_volume(&ctx, revision, generation).await;
+                    });
+                }
+                return;
+            }
+            if current.ducked.is_none() {
+                if session.status != "playing" || session.volume_percent <= 10 {
                     return;
                 }
                 current.ducked = Some(session.volume_percent);
-                10
-            } else {
-                let Some(volume) = current.ducked.take() else {
-                    return;
-                };
-                volume
-            };
+            } else if current.duck_step == 0 {
+                return;
+            }
+            current.duck_step = 0;
             MusicControlRequest {
                 session_key: session.session_key,
                 action: "volume".into(),
-                value: volume.to_string(),
+                value: current.ducked.unwrap_or(10).min(10).to_string(),
             }
         };
         let _ = self.dispatch_control(ctx, request, true).await;
+    }
+
+    async fn restore_volume(&self, ctx: &PluginContext, revision: u64, generation: u64) {
+        // Ignore short gaps between assistant states and overlapping speech events.
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        for step in 1..=5 {
+            let request = {
+                let mut current = self.current.lock().unwrap();
+                if current.revision != revision || current.duck_generation != generation
+                    || current.should_duck()
+                {
+                    return;
+                }
+                let (Some(target), Some(session)) = (current.ducked, current.session.as_ref()) else {
+                    return;
+                };
+                let base = target.min(10);
+                // Spotify applies each change as a separate web click.
+                let step = if session.service_id == "spotify" { 5 } else { step };
+                let volume = base + (target - base) * step / 5;
+                let request = MusicControlRequest {
+                    session_key: session.session_key.clone(),
+                    action: "volume".into(),
+                    value: volume.to_string(),
+                };
+                current.duck_step = step as u8;
+                if step == 5 {
+                    current.ducked = None;
+                    current.duck_step = 0;
+                }
+                request
+            };
+            if self.dispatch_control(ctx, request, true).await.is_err() {
+                return;
+            }
+            if step < 5 {
+                tokio::time::sleep(Duration::from_millis(70)).await;
+            }
+        }
     }
 
     async fn present(&self, ctx: PluginContext) {
@@ -813,7 +878,7 @@ impl Player {
                         .unwrap_or(3);
                     pending = count % every == 0;
                 }
-                if !pending || current.speaking {
+                if !pending || current.should_duck() || current.announcing {
                     continue;
                 }
                 if settings["when"] != "start"
@@ -835,7 +900,6 @@ impl Player {
                 )
             };
             self.current.lock().unwrap().announcing = true;
-            self.duck(&ctx).await;
             let _ = tokio::time::timeout(Duration::from_secs(60), async {
                 use futures_util::StreamExt;
                 if let Ok(mut stream) = ctx.host().send_chat_message(&prompt, "", true).await {
@@ -844,7 +908,6 @@ impl Player {
             })
             .await;
             self.current.lock().unwrap().announcing = false;
-            self.duck(&ctx).await;
         }
     }
 }
@@ -1028,7 +1091,7 @@ impl Player {
         };
         let (keys, events) = crate::keys::start();
         let mut last_keys = serde_json::Value::Null;
-        let mut system_stream = None;
+        let mut system_stream: Option<crate::spectrum::SystemAudio> = None;
         let mut system_retry = std::time::Instant::now();
         let mut window: Option<(
             std::process::Child,
@@ -1039,7 +1102,7 @@ impl Player {
         let mut timer = tokio::time::interval(Duration::from_millis(150));
         loop {
             timer.tick().await;
-            let session = self.current.lock().unwrap().session.clone();
+            let session = self.current.lock().unwrap().visible_session();
             let playing = session.as_ref().is_some_and(|s| s.status == "playing");
             let system_audio = {
                 let visual = self.visualizer.lock().unwrap();
@@ -1050,12 +1113,19 @@ impl Player {
                             .as_ref()
                             .is_some_and(|s| matches!(s.service_id.as_str(), "vk" | "spotify")))
             };
+            #[cfg(windows)]
+            if system_audio && system_stream.as_mut().is_some_and(|s| s.needs_reconnect()) {
+                system_stream = None;
+                self.system_bands.lock().unwrap().clear();
+                system_retry = std::time::Instant::now();
+            }
             if system_audio && system_stream.is_none() && std::time::Instant::now() >= system_retry
             {
                 system_stream = crate::spectrum::output(self.system_bands.clone()).ok();
-                system_retry = std::time::Instant::now() + Duration::from_secs(10);
+                system_retry = std::time::Instant::now() + Duration::from_secs(1);
             } else if !system_audio && system_stream.take().is_some() {
                 self.system_bands.lock().unwrap().clear();
+                system_retry = std::time::Instant::now();
             }
             let bindings = json!({
                 "keys": self.keys.lock().unwrap().clone(),
@@ -1747,7 +1817,9 @@ impl Player {
 
     #[hook]
     async fn ui_contributions(&self) -> Vec<UiContribution> {
-        let page = UiContribution::page("music", "Музыка", "player.html?library=1").transparent();
+        let page = UiContribution::page("music", "Музыка", "player.html?library=1")
+            .with_icon_svg(include_str!("tab_icon.svg"))
+            .transparent();
         let card = WidgetFormat::new("card", "Плеер", "player.html", 4, 2)
             .with_limits(3, 2, 8, 3)
             .with_readable_size(240, 150);
@@ -1820,21 +1892,11 @@ impl Player {
                     .to_string());
             }
             "music_support_open" => {
-                let mut url =
-                    url::Url::parse("https://github.com/Voltur792/astra-music/issues/new").unwrap();
-                url.query_pairs_mut()
-                    .append_pair("template", "bug_report.yml")
-                    .append_pair(
-                        "os",
-                        &format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-                    )
-                    .append_pair("plugin-version", env!("CARGO_PKG_VERSION"));
-                if let Ok(Ok(info)) =
-                    tokio::time::timeout(Duration::from_secs(1), ctx.host().get_daemon_info()).await
-                {
-                    url.query_pairs_mut()
-                        .append_pair("astra-version", &info.version);
-                }
+                let info = tokio::time::timeout(Duration::from_secs(1), ctx.host().get_daemon_info())
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                let url = crate::support::report_url(info.as_ref().map(|info| info.version.as_str()));
                 open_browser(url.as_str())?;
                 return Ok(json!({"success":true}).to_string());
             }
@@ -2035,9 +2097,15 @@ impl Player {
                         active.is_some_and(|s| matches!(s.service_id.as_str(), "vk" | "spotify")),
                     )
                 };
-                let bands = if settings["mode"] == "all" || (external && settings["mode"] != "off")
-                {
-                    self.system_bands.lock().unwrap().clone()
+                let bands = if settings["mode"] == "all" || (external && settings["mode"] != "off") {
+                    let system = self.system_bands.lock().unwrap().clone();
+                    // A running Rodio stream can stay on the old endpoint after
+                    // Windows switches the default output. Use its meter during silence.
+                    if playing && !external && system.iter().all(|level| *level == 0.0) {
+                        self.bands.lock().unwrap().clone()
+                    } else {
+                        system
+                    }
                 } else if playing && settings["mode"] != "off" {
                     self.bands.lock().unwrap().clone()
                 } else {
@@ -2135,7 +2203,7 @@ impl Player {
         }
         let loading = self.remote.lock().unwrap().loading;
         let current = self.current.lock().unwrap();
-        let mut data = current.session.as_ref().map(|session| json!({
+        let mut data = current.visible_session().map(|session| json!({
             "session_key": session.session_key, "title": session.title, "artist": session.artist,
             "position": session.position_seconds, "duration": session.duration_seconds,
             "status": session.status, "volume": session.volume_percent, "controls": session.controls, "liked": session.liked, "service":session.service_id,
@@ -2253,10 +2321,9 @@ impl Player {
         event: astra_plugin_sdk::events::StateChangedEvent,
     ) {
         let state = event.current.to_ascii_lowercase();
-        let active = matches!(
-            state.as_str(),
-            "listening" | "processing" | "speaking" | "2" | "3" | "4"
-        );
+        // A microphone restart can leave Astra listening indefinitely. Only
+        // actual speech should attenuate music, including radio announcements.
+        let active = matches!(state.as_str(), "speaking" | "4");
         self.current.lock().unwrap().speaking = active;
         self.duck(ctx).await;
     }

@@ -84,7 +84,7 @@
   const action = command?.action;
   if (audio && state.controlledAudio?.deref() !== audio) {
     state.controlledAudio = state.audio;
-    if (!changed) state.volume = request.volume;
+    if (!changed && (!started || state.volume == null)) state.volume = request.volume;
   }
   if (action === 'volume' && audio) {
     state.volume = command.value;
@@ -108,6 +108,7 @@
   if (audio && state.volume != null && audio.volume !== state.volume / 100) {
     audio.volume = state.volume / 100;
   }
+  if (audio && state.volume == null) state.volume = Math.round(audio.volume * 100);
   const position = audio?.currentTime ?? state.position ?? (clock ? Number(clock[1]) * 60 + Number(clock[2]) : 0);
   const playing = audio ? !audio.paused && !audio.ended
     : session.playbackState === 'playing' || !!document.querySelector(pause);

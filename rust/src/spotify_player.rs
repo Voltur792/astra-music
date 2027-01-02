@@ -170,12 +170,35 @@ struct Playing {
     since: Instant,
     ticket: u64,
     attach: bool,
+    pending_volume: Option<(i32, Instant, bool)>,
 }
 
 impl Playing {
     fn sample(&mut self, player: &Player, edge: &mut Edge) -> anyhow::Result<()> {
-        let data = edge.read(&edge.page.clone(), PAGE, json!({}))?;
-        self.update(player, &data, Instant::now())
+        let tab = edge.page.clone();
+        let mut data = edge.read(&tab, PAGE, json!({}))?;
+        let now = Instant::now();
+        if let Some((target, sent, retried)) = self.pending_volume {
+            let actual = data["volume"].as_f64().map(|value| (value * 100.0).round() as i32);
+            let elapsed = now.saturating_duration_since(sent);
+            if actual.is_some_and(|level| (level - target).abs() <= 1)
+                || elapsed >= Duration::from_secs(2)
+            {
+                self.pending_volume = None;
+            } else {
+                // A stale sample from the web player must not become the next
+                // speech restore level. Retry a missed click once after rendering.
+                data["volume"] = json!(target as f64 / 100.0);
+                if !retried && elapsed >= Duration::from_millis(450) {
+                    self.pending_volume = Some((target, sent, true));
+                    let point = edge.read(&tab, PAGE, json!({"action":"volume","value":data["volume"]}))?;
+                    if let Err(error) = edge.click(&tab, &point) {
+                        player.remote.lock().unwrap().spotify_status = error.to_string();
+                    }
+                }
+            }
+        }
+        self.update(player, &data, now)
     }
 
     fn update(&mut self, player: &Player, data: &Value, now: Instant) -> anyhow::Result<()> {
@@ -348,6 +371,7 @@ mod tests {
             since: start,
             ticket: 0,
             attach: true,
+            pending_volume: None,
         };
         let mut row = json!({"track_id":"Song1","artist":"Artist","title":"First",
             "status":"attempting","position_seconds":0.0,"duration_seconds":180.0});
@@ -389,6 +413,7 @@ mod tests {
             since: start,
             ticket: 0,
             attach: false,
+            pending_volume: None,
         };
         let mut row = json!({"track_id":"spotify-web","artist":"Artist","title":"First",
             "status":"attempting","position_seconds":0.0,"duration_seconds":180.0,
@@ -467,6 +492,7 @@ fn play(edge: &mut Edge, kind: &str, id: &str, ticket: u64) -> anyhow::Result<Pl
                 since: Instant::now(),
                 ticket,
                 attach: false,
+                pending_volume: None,
             });
         }
     }
@@ -568,6 +594,8 @@ impl Player {
             state.spotify_closing = false;
             if forget && result.is_ok() {
                 state.connections.disconnect_spotify();
+            } else {
+                state.connections.close_spotify();
             }
             result.map_err(ToolError::Unavailable)?;
             Ok(json!({"success":true,"playing":false,"message":if forget {
@@ -725,6 +753,7 @@ impl Player {
                             since: Instant::now(),
                             ticket,
                             attach: true,
+                            pending_volume: None,
                         });
                     }
                     Action::Warm(id) => {
@@ -778,7 +807,10 @@ impl Player {
                         }
                     }
                     Action::Control(revision, action, value) => {
-                        if playing.as_ref().and_then(|p| p.revision) == Some(revision) {
+                        if let Some(active) = playing.as_mut().filter(|p| p.revision == Some(revision)) {
+                            if action == "volume" {
+                                active.pending_volume = Some(((value * 100.0).round() as i32, Instant::now(), false));
+                            }
                             let tab = edge.page.clone();
                             let point =
                                 edge.read(&tab, PAGE, json!({"action":action,"value":value}))?;
@@ -930,16 +962,14 @@ impl Player {
             let result = crate::spotify_edge::login();
             let mut state = player.remote.lock().unwrap();
             state.spotify_login = false;
-            state.spotify_status = if result.is_ok() {
-                "Проверьте вход через поиск".into()
-            } else {
-                "Не удалось открыть Spotify".into()
-            };
-            drop(state);
-            if result.is_ok() {
-                let _ = crate::settings::put("spotify_auto_connect", json!(true));
-                player.refresh_connection("spotify");
+            if let Err(error) = result {
+                state.connections.spotify_lost(error.to_string());
+                state.spotify_status.clear();
+                return;
             }
+            drop(state);
+            let _ = crate::settings::put("spotify_auto_connect", json!(true));
+            player.refresh_connection("spotify");
         });
     }
 }

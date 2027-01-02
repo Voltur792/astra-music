@@ -115,11 +115,103 @@ fn edge_command() -> anyhow::Result<Command> {
 pub(crate) fn login() -> anyhow::Result<()> {
     let root = crate::yandex::data_dir().map_err(|e| anyhow::anyhow!(e))?;
     let _profile = lock_profile(&root)?;
-    let mut child = edge_command()?
-        .arg("--app=https://open.spotify.com/")
-        .spawn()?;
+    let mut child = edge_command()?.args(["--new-window", HOME]).spawn()?;
+    #[cfg(windows)]
+    wait_for_login_window(&mut child)?;
+    #[cfg(not(windows))]
     child.wait()?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn has_visible_window(pid: u32) -> windows::core::Result<bool> {
+    use windows::Win32::{
+        Foundation::{BOOL, HWND, LPARAM},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
+    };
+
+    struct Search {
+        pid: u32,
+        visible: bool,
+    }
+    unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
+        // EnumWindows calls this synchronously while the search is alive.
+        unsafe {
+            let search = &mut *(data.0 as *mut Search);
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner == search.pid && IsWindowVisible(window).as_bool() {
+                search.visible = true;
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        pid,
+        visible: false,
+    };
+    unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize))? };
+    Ok(search.visible)
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct LoginWindow {
+    seen: bool,
+    missing_since: Option<Instant>,
+}
+
+#[cfg(windows)]
+impl LoginWindow {
+    fn stalled(&mut self, visible: Option<bool>, now: Instant) -> bool {
+        if visible == Some(true) {
+            self.seen = true;
+        }
+        if !self.seen || visible != Some(false) {
+            self.missing_since = None;
+            return false;
+        }
+        now.duration_since(*self.missing_since.get_or_insert(now)) >= Duration::from_secs(10)
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_login_window(child: &mut Child) -> anyhow::Result<()> {
+    let mut window = LoginWindow::default();
+    while child.try_wait()?.is_none() {
+        // Let Edge flush the dedicated profile. Only stop our own child after
+        // its last window has disappeared, never while the user is signing in.
+        if window.stalled(has_visible_window(child.id()).ok(), Instant::now()) {
+            if let Err(error) = child.kill() {
+                if child.try_wait()?.is_none() {
+                    return Err(error.into());
+                }
+            }
+            child.wait()?;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn login_waits_for_a_real_window_and_a_continuous_shutdown_period() {
+    let mut window = LoginWindow::default();
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    assert!(!window.stalled(Some(false), at(0)));
+    assert!(!window.stalled(Some(false), at(20)));
+    assert!(!window.stalled(Some(true), at(21)));
+    assert!(!window.stalled(Some(false), at(22)));
+    assert!(!window.stalled(Some(true), at(30)));
+    assert!(!window.stalled(Some(false), at(31)));
+    assert!(!window.stalled(None, at(41)));
+    assert!(!window.stalled(Some(false), at(42)));
+    assert!(!window.stalled(Some(false), at(51)));
+    assert!(window.stalled(Some(false), at(52)));
 }
 
 impl Edge {
@@ -149,8 +241,13 @@ impl Edge {
         let started = Instant::now();
         let connection = (|| -> anyhow::Result<_> {
             loop {
-                if child.try_wait()?.is_some() || started.elapsed() > Duration::from_secs(12) {
-                    bail!("Закройте окно входа Spotify и повторите подключение");
+                if child.try_wait()?.is_some() {
+                    bail!(
+                        "Браузер завершился до подключения Spotify. Закройте окно входа и повторите проверку."
+                    );
+                }
+                if started.elapsed() > Duration::from_secs(12) {
+                    bail!("Браузер не ответил за 12 секунд. Повторите проверку Spotify.");
                 }
                 std::thread::sleep(Duration::from_millis(100));
                 let Ok(data) = std::fs::read_to_string(&path) else {

@@ -17,6 +17,7 @@
   HTMLMediaElement.prototype.play = function (...args) {
     if (this instanceof HTMLAudioElement) {
       state.audio = new WeakRef(this);
+      if (state.volume != null) this.volume = state.volume / 100;
       if (window.astraVoiceLease) this.muted = true;
     }
     return play.apply(this, args);

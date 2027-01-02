@@ -47,6 +47,16 @@ impl Analyzer {
     }
 }
 impl Analyzer {
+    #[cfg(any(windows, target_os = "macos", test))]
+    fn process<T: cpal::SizedSample>(&mut self, samples: &[T], channels: u16)
+    where
+        f32: cpal::FromSample<T>,
+    {
+        for sample in samples {
+            self.sample(sample.to_sample::<f32>(), channels);
+        }
+    }
+
     fn sample(&mut self, value: f32, channels: u16) {
         self.sum += value;
         self.channel += 1;
@@ -104,7 +114,58 @@ impl<S: Source> Source for Meter<S> {
 }
 
 #[cfg(windows)]
-pub type SystemAudio = cpal::Stream;
+pub struct SystemAudio {
+    _stream: cpal::Stream,
+    endpoint: OutputEndpoint,
+}
+
+#[cfg(windows)]
+pub(crate) struct OutputEndpoint {
+    device: cpal::platform::WasapiDevice,
+    config: cpal::SupportedStreamConfig,
+    pub(crate) failed: Arc<std::sync::atomic::AtomicBool>,
+    next_check: std::time::Instant,
+}
+
+#[cfg(windows)]
+impl SystemAudio {
+    pub fn needs_reconnect(&mut self) -> bool {
+        self.endpoint.needs_reconnect()
+    }
+}
+
+#[cfg(windows)]
+impl OutputEndpoint {
+    pub(crate) fn new(device: &cpal::Device) -> Result<Self, String> {
+        use cpal::traits::DeviceTrait;
+        let cpal::platform::DeviceInner::Wasapi(endpoint) = device.as_inner();
+        Ok(Self {
+            device: endpoint.clone(),
+            config: device.default_output_config().map_err(|e| e.to_string())?,
+            failed: Default::default(),
+            next_check: std::time::Instant::now() + std::time::Duration::from_secs(1),
+        })
+    }
+
+    pub(crate) fn needs_reconnect(&mut self) -> bool {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let now = std::time::Instant::now();
+        if now < self.next_check {
+            return false;
+        }
+        self.next_check = now + std::time::Duration::from_secs(1);
+        if self.failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        let Some(device) = cpal::default_host().default_output_device() else {
+            return true;
+        };
+        // WASAPI compares endpoint IDs, even when two devices have the same name.
+        let cpal::platform::DeviceInner::Wasapi(current) = device.as_inner();
+        current != &self.device
+            || device.default_output_config().ok().as_ref() != Some(&self.config)
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub struct SystemAudio {
@@ -114,14 +175,24 @@ pub struct SystemAudio {
 
 #[cfg(windows)]
 pub fn output(bands: Bands) -> Result<SystemAudio, String> {
-    use cpal::traits::{DeviceTrait, HostTrait};
+    use cpal::traits::HostTrait;
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("Нет устройства вывода")?;
-    let config = device
-        .default_output_config()
-        .map_err(|_| "Недоступен системный звук")?;
-    capture(device, config, bands)
+    capture_output(device, bands)
+}
+
+#[cfg(windows)]
+pub fn capture_output(device: cpal::Device, bands: Bands) -> Result<SystemAudio, String> {
+    let endpoint = OutputEndpoint::new(&device)?;
+    let error = endpoint.failed.clone();
+    let stream = capture(&device, &endpoint.config, bands, move |_| {
+        error.store(true, std::sync::atomic::Ordering::Relaxed);
+    })?;
+    Ok(SystemAudio {
+        _stream: stream,
+        endpoint,
+    })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -174,34 +245,51 @@ fn macos_loopback(bands: Bands) -> Result<cpal::Stream, String> {
     let config = device
         .default_input_config()
         .map_err(|_| "Недоступен системный звук")?;
-    capture(device, config, bands)
+    capture(&device, &config, bands, |_| {})
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 fn capture(
-    device: cpal::Device,
-    config: cpal::SupportedStreamConfig,
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
     bands: Bands,
+    on_error: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, String> {
-    use cpal::traits::{DeviceTrait, StreamTrait};
-    let channels = config.channels();
-    let mut meter = Analyzer::new(bands);
-    let stream = device
-        .build_input_stream(
-            &config.into(),
-            move |samples: &[f32], _| {
-                for sample in samples {
-                    meter.sample(*sample, channels);
-                }
-            },
-            |_| {},
-            None,
-        )
-        .map_err(|_| "Не удалось подключить системный звук")?;
+    use cpal::{SampleFormat, traits::StreamTrait};
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => input::<f32>(device, config, bands, on_error),
+        SampleFormat::I16 => input::<i16>(device, config, bands, on_error),
+        SampleFormat::I32 => input::<i32>(device, config, bands, on_error),
+        SampleFormat::I64 => input::<i64>(device, config, bands, on_error),
+        SampleFormat::U8 => input::<u8>(device, config, bands, on_error),
+        _ => return Err("Неизвестный формат системного звука".into()),
+    }
+    .map_err(|_| "Не удалось подключить системный звук")?;
     stream
         .play()
         .map_err(|_| "Не удалось запустить анализ звука")?;
     Ok(stream)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn input<T: cpal::SizedSample>(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    bands: Bands,
+    on_error: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    f32: cpal::FromSample<T>,
+{
+    use cpal::traits::DeviceTrait;
+    let channels = config.channels();
+    let mut meter = Analyzer::new(bands);
+    device.build_input_stream(
+        &config.config(),
+        move |samples: &[T], _| meter.process(samples, channels),
+        on_error,
+        None,
+    )
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -334,6 +422,20 @@ mod tests {
         assert!(is_loopback("Soundflower (64ch)"));
         assert!(!is_loopback("MacBook Microphone"));
         assert!(!is_loopback("BlackHole 2ch Microphone"));
+    }
+
+    #[test]
+    fn integer_headset_samples_reach_the_meter() {
+        let bands = Bands::default();
+        let mut meter = Analyzer::new(bands.clone());
+        meter.process(&[128u8; SIZE], 1);
+        assert!(bands.lock().unwrap().iter().all(|value| *value == 0.0));
+        let samples: Vec<i16> = (0..SIZE)
+            .map(|i| (i as f32 * std::f32::consts::TAU * 32.0 / SIZE as f32).sin())
+            .map(|v| (v * i16::MAX as f32) as i16)
+            .collect();
+        meter.process(&samples, 1);
+        assert!(bands.lock().unwrap()[32] > 0.9);
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod spectrum;
 pub mod spotify;
 mod spotify_edge;
 mod spotify_player;
+mod support;
 mod track;
 mod vk;
 pub mod vk_login;
